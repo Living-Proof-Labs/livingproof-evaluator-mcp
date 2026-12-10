@@ -9,7 +9,7 @@ description = "Living Proof CLI scaffold for a future asynchronous MCP evaluator
 readme = "README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"
-dependencies = ["click>=8.1"]
+dependencies = ["click>=8.1", "livingproof-results>=2.7.4,<3"]
 
 [project.entry-points."livingproof.commands"]
 evaluator-mcp = "livingproof_evaluator_mcp.cli:evaluator_mcp"
