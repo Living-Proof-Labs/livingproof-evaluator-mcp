@@ -89,3 +89,137 @@ jobs:
             dist/*.whl
             dist/*.tar.gz
             dist/SHA256SUMS
+  build-manual:
+    needs: [release, publish]
+    if: >-
+      !cancelled() && github.repository == 'Living-Proof-Labs/livingproof-evaluator-mcp' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      needs.publish.result == 'success' && needs.release.outputs.version != '' &&
+      needs.release.outputs.git-tag == format('v{0}', needs.release.outputs.version) &&
+      needs.release.outputs.commit == github.sha
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    # The shared action sets these inputs for rendering only. Keep the same
+    # release identity in scope for its separate manual:verify step.
+    env:
+      MANUAL_VERSION: ${{ needs.release.outputs.version }}
+      SOURCE_COMMIT: ${{ needs.release.outputs.commit }}
+    outputs:
+      artifact-name: ${{ steps.build.outputs.artifact-name }}
+      artifact-id: ${{ steps.build.outputs.artifact-id }}
+      tar-sha256: ${{ steps.build.outputs.tar-sha256 }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          ref: ${{ needs.release.outputs.git-tag }}
+          persist-credentials: false
+      - name: Require the exact release source
+        run: test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+      - id: build
+        uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/build-manual@64040a8e86a338823f626e54cee58e459a773a42 # v1.2.2
+        with:
+          mode: release
+          version: ${{ needs.release.outputs.version }}
+          release-tag: ${{ needs.release.outputs.git-tag }}
+          source-commit: ${{ needs.release.outputs.commit }}
+  deploy-docs:
+    needs: build-manual
+    if: >-
+      !cancelled() && github.repository == 'Living-Proof-Labs/livingproof-evaluator-mcp' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      needs.build-manual.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    concurrency:
+      group: repository-manual-pages
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Require a valid Pages artifact ID
+        env:
+          UPLOADED_ID: ${{ needs.build-manual.outputs.artifact-id }}
+        run: '[[ "$UPLOADED_ID" =~ ^[1-9][0-9]*$ ]]'
+      - name: Read exact Pages artifact by id
+        id: pages-id-first
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.build-manual.outputs.artifact-id }}
+          path: ${{ runner.temp }}/pages-id-first
+      - name: Allow the id lookup to settle
+        if: steps.pages-id-first.outcome == 'failure'
+        run: sleep 4
+      - name: Retry read by id once
+        id: pages-id-retry
+        if: steps.pages-id-first.outcome == 'failure'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.build-manual.outputs.artifact-id }}
+          path: ${{ runner.temp }}/pages-id-retry
+      - name: Read exact Pages artifact by name
+        id: pages-name-first
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ needs.build-manual.outputs.artifact-name }}
+          path: ${{ runner.temp }}/pages-name-first
+      - name: Allow the name lookup to settle
+        if: steps.pages-name-first.outcome == 'failure'
+        run: sleep 4
+      - name: Retry read by name once
+        id: pages-name-retry
+        if: steps.pages-name-first.outcome == 'failure'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ needs.build-manual.outputs.artifact-name }}
+          path: ${{ runner.temp }}/pages-name-retry
+      - name: Require matching ID and name readback of the exact tar
+        env:
+          EXPECTED_TAR: ${{ needs.build-manual.outputs.tar-sha256 }}
+          EXPECTED_NAME: ${{ needs.build-manual.outputs.artifact-name }}
+          ID_READBACK: ${{ steps.pages-id-first.outcome == 'success' && steps.pages-id-first.outputs.download-path || steps.pages-id-retry.outputs.download-path }}
+          NAME_READBACK: ${{ steps.pages-name-first.outcome == 'success' && steps.pages-name-first.outputs.download-path || steps.pages-name-retry.outputs.download-path }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_TAR" =~ ^[0-9a-f]{64}$ ]]
+          test -n "$EXPECTED_NAME"
+          test -n "$ID_READBACK"
+          test -n "$NAME_READBACK"
+          for path in "$ID_READBACK/$EXPECTED_NAME" "$NAME_READBACK"; do
+            test -f "$path/artifact.tar"
+            digest=$(sha256sum "$path/artifact.tar")
+            test "${digest%% *}" = "$EXPECTED_TAR"
+          done
+      - name: Check deployment freshness
+        id: freshness
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF" = refs/heads/main
+          test -n "$GH_TOKEN"
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          current=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)
+          [[ "$current" =~ ^[0-9a-f]{40}$ ]]
+          if [[ "$current" == "$GITHUB_SHA" ]]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "current=false" >> "$GITHUB_OUTPUT"
+            echo "Skipped stale manual deployment: workflow revision is no longer main." \
+              >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Deploy manual
+        if: steps.freshness.outputs.current == 'true'
+        id: deployment
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5
+        with:
+          artifact_name: ${{ needs.build-manual.outputs.artifact-name }}
