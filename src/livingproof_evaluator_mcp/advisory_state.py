@@ -3,7 +3,7 @@
 
 import re
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Literal
 from uuid import UUID
 
@@ -15,9 +15,10 @@ def _digest(value: str) -> None:
         raise ValueError("Expected a lowercase SHA-256 digest")
 
 
-def _aware(value: datetime) -> None:
+def _instant(value: datetime) -> datetime:
     if value.utcoffset() is None:
         raise ValueError("Expected a timezone-aware timestamp")
+    return value.astimezone(UTC)
 
 
 @dataclass(frozen=True)
@@ -33,9 +34,9 @@ class Request:
 
     def __post_init__(self) -> None:
         _digest(self.run_sha256)
-        _aware(self.opened_at)
-        _aware(self.deadline)
-        if self.deadline <= self.opened_at:
+        if self.verdict not in ("PASS", "FAIL", "INCONCLUSIVE"):
+            raise ValueError("Expected the original Results verdict")
+        if _instant(self.deadline) <= _instant(self.opened_at):
             raise ValueError("Deadline must follow request creation")
 
 
@@ -71,16 +72,17 @@ def _match(request: Request, callback: Callback) -> None:
     _digest(callback.result_sha256)
 
 
-def _check_time(request: Request, now: datetime) -> None:
-    _aware(now)
-    if now < request.opened_at:
+def _check_time(request: Request, now: datetime) -> datetime:
+    instant = _instant(now)
+    if instant < _instant(request.opened_at):
         raise ValueError("Timestamp precedes request creation")
+    return instant
 
 
 def _check_receipt(request: Request, receipt: Receipt, now: datetime) -> None:
     _match(request, receipt.callback)
-    _check_time(request, receipt.received_at)
-    if receipt.received_at >= request.deadline or receipt.received_at > now:
+    received = _check_time(request, receipt.received_at)
+    if received >= _instant(request.deadline) or received > now:
         raise ValueError("Receipt timestamp is outside the accepted window")
 
 
@@ -93,24 +95,24 @@ def accept(
     persists side records. It supplies the local receive time, never a time
     claimed by the sender. No grading policy is applied here.
     """
-    _check_time(request, now)
+    now = _check_time(request, now)
     _match(request, callback)
     if existing is not None:
         _check_receipt(request, existing, now)
         if callback != existing.callback:
             raise ValueError("A different response was already accepted")
         return existing
-    if now >= request.deadline:
+    if now >= _instant(request.deadline):
         raise ValueError("Advisory deadline has passed")
     return Receipt(callback, now)
 
 
 def judgment(request: Request, now: datetime, *, receipt: Receipt | None = None) -> Judgment:
     """Summarize advisory progress without changing the deterministic verdict."""
-    _check_time(request, now)
+    now = _check_time(request, now)
     if receipt is not None:
         _check_receipt(request, receipt, now)
         return Judgment("complete", request.verdict)
-    if now >= request.deadline:
+    if now >= _instant(request.deadline):
         return Judgment("timed_out", request.verdict)
     return Judgment("pending", request.verdict)

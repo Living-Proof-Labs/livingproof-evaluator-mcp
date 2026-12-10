@@ -3,6 +3,7 @@ from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from uuid import UUID
+from zoneinfo import ZoneInfo
 
 import pytest
 from livingproof_evaluator_mcp.advisory_state import Callback, Receipt, Request, accept, judgment
@@ -81,3 +82,23 @@ def test_rejects_noncanonical_result_digest(request_record):
     callback = replace(fake_callback(request_record), result_sha256="F" * 64)
     with pytest.raises(ValueError, match="SHA-256"):
         accept(request_record, callback, NOW)
+
+
+def test_deadline_and_receipt_use_instants_across_daylight_saving_fold():
+    tz = ZoneInfo("America/New_York")
+    opened = datetime(2026, 11, 1, 1, 50, tzinfo=tz, fold=0)
+    before_deadline = datetime(2026, 11, 1, 1, 0, tzinfo=tz, fold=1)
+    deadline = datetime(2026, 11, 1, 1, 10, tzinfo=tz, fold=1)
+    request = Request("synthetic-run", REQUEST_ID, digest(b"run"), "PASS", opened, deadline)
+    assert judgment(request, before_deadline).status == "pending"
+    assert judgment(request, deadline).status == "timed_out"
+    receipt = accept(request, fake_callback(request), before_deadline)
+    assert receipt.received_at == before_deadline.astimezone(UTC)
+    assert judgment(request, deadline, receipt=receipt).status == "complete"
+    with pytest.raises(ValueError, match="deadline has passed"):
+        accept(request, fake_callback(request), deadline)
+
+
+def test_rejects_non_results_verdict(request_record):
+    with pytest.raises(ValueError, match="original Results verdict"):
+        replace(request_record, verdict="PENDING")
