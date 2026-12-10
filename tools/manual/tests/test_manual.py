@@ -1,0 +1,83 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Verify the repository manual, including the content carried over from the README."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import posixpath
+import re
+import subprocess
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
+
+ROOT = Path(__file__).resolve().parents[3]
+MANUAL = ROOT / "artifacts/manual"
+HTML = MANUAL / "html"
+PREFIX = "/livingproof-evaluator-mcp/"
+
+
+def test_complete_manual_and_exact_source() -> None:
+    for name in (
+        "index.html",
+        "overview.html",
+        "docs/contribute.html",
+        "tasks.html",
+        "version.html",
+        "build.json",
+        "assets/brand.css",
+    ):
+        assert (HTML / name).is_file(), name
+    if (ROOT / "LICENSE").is_file():
+        assert (HTML / "LICENSE.html").is_file()
+    build = json.loads((HTML / "build.json").read_text())
+    expected_commit = (
+        os.environ.get("SOURCE_COMMIT")
+        or subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    )
+    expected_version = os.environ.get("MANUAL_VERSION") or None
+    assert build["source_commit"] == expected_commit
+    assert build["repository"] == "livingproof-evaluator-mcp"
+    assert build["version"] == expected_version
+    assert build["edition"] == ("release" if expected_version else "development")
+    assert (
+        build["sources"]["README.md"]
+        == hashlib.sha256((ROOT / "README.md").read_bytes()).hexdigest()
+    )
+    brand_path = Path(os.environ.get("DOCS_BRAND_CSS") or MANUAL / "brand.css")
+    assert (HTML / "assets/brand.css").read_bytes() == brand_path.read_bytes()
+
+
+def test_design_status_diagrams_and_standalone_link() -> None:
+    landing = (HTML / "index.html").read_text()
+    overview = (HTML / "overview.html").read_text()
+    assert "Design proposal" in landing and 'href="overview.html"' in landing
+    assert "Evaluation is not implemented" in landing
+    assert len(re.findall(r'<[^>]+class="[^"]*\bmermaid\b[^"]*"[^>]*>', overview)) == 2
+    assert "Authorize the evaluator" in overview
+    assert "Publish final judgment" in overview
+
+
+def test_every_local_link_resolves() -> None:
+    broken = []
+    for page in HTML.rglob("*.html"):
+        rel = page.relative_to(HTML).as_posix()
+        for match in re.finditer(r'(?:href|src)="([^"]+)"', page.read_text()):
+            url = urlsplit(match[1])
+            if url.scheme or url.netloc or not url.path:
+                continue
+            path = unquote(url.path)
+            if path.startswith("/"):
+                if not path.startswith(PREFIX):
+                    broken.append(f"{rel} -> {match[1]}")
+                    continue
+                target = path.removeprefix(PREFIX) or "index.html"
+            else:
+                target = posixpath.normpath(posixpath.join(posixpath.dirname(rel), path))
+            resolved = HTML / target
+            if resolved.is_dir():
+                resolved = resolved / "index.html"
+            if not resolved.exists():
+                broken.append(f"{rel} -> {match[1]}")
+    assert broken == []
