@@ -1,0 +1,30 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Use the shared consumer schedule for evaluator dependencies. Keep updates manual until trusted required checks protect the merge queue.",
+  "extends": [
+    "github>Living-Proof-Labs/collaboration-guidelines:renovate-batching/consumers#v10.0.9"
+  ],
+  "enabledManagers": [
+    "renovate-config",
+    "github-actions",
+    "dockerfile",
+    "docker-compose",
+    "npm",
+    "pip-compile",
+    "custom.regex",
+    "pep621",
+    "devcontainer"
+  ],
+  "automerge": false,
+  "platformAutomerge": false,
+  "packageRules": [
+    {
+      "description": "Keep manual review even when the shared preset enables automerge for an update type.",
+      "matchPackageNames": [
+        "*"
+      ],
+      "automerge": false,
+      "platformAutomerge": false
+    }
+  ]
+}
