@@ -15,7 +15,17 @@ dependencies = ["click>=8.1", "livingproof-results>=2.6.0,<3"]
 evaluator-mcp = "livingproof_evaluator_mcp.cli:evaluator_mcp"
 
 [dependency-groups]
-dev = ["build>=1.6.1", "hatchling>=1.27", "hatch-vcs>=0.5", "livingproof>=4.8.7", "pytest>=8.4.2", "ruff>=0.14.2"]
+dev = [
+    "build>=1.6.1",
+    "hatchling>=1.27",
+    "hatch-vcs>=0.5",
+    "livingproof>=4.8.7",
+    "pytest>=8.4.2",
+    "ruff>=0.14.2",
+    "livingproof-evaluator==4.3.5",
+    "livingproof-verifier==11.6.0",
+    "jsonschema>=4.23.0",
+]
 
 [tool.hatch.version]
 source = "vcs"

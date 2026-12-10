@@ -12,6 +12,21 @@ Open the shared devcontainer, then run `task verify` and `task package`. From it
 
 Protected main publishes versioned GitHub release assets. The separate [PyPI setup](https://github.com/Living-Proof-Labs/livingproof-evaluator-mcp/issues/3) reserves the workflow filename `publish-pypi.yml` and the deployment environment `pypi`; this scaffold does not publish to PyPI.
 
+## What the offline test proves
+
+The candidate wheel ships a fixture-only module. The installed Verifier invokes
+it through a descriptor kept under `tests/fixtures/`, using synthetic evidence
+and a separate test run. It returns a synchronous, schema-valid advisory and
+does not grade. The test then applies the local lifecycle to the original run
+and verifies Pending, completion, replay, rejection, timeout, and unchanged
+original evidence.
+
+The released descriptor has no Pending result or late-callback input. Those
+states are separate local records in the test, not new Verifier behavior.
+Verifier v11.6.0 also includes non-grading advisory results in its aggregate,
+so do not add this fixture as an evaluator in a judged run. Nothing contacts
+a provider or registers the fixture as a production evaluator.
+
 ## Connect the systems
 
 These are two separately authorized connections. The evaluator can be Roboto or another service that implements the evaluation contract.

@@ -19,13 +19,15 @@ cd "$scratch"
 unset PYTHONPATH
 "$scratch/venv/bin/livingproof" evaluator-mcp --help
 "$scratch/venv/bin/livingproof" evaluator-mcp status | grep -F 'scaffold only'
-# Run the golden Results fixture outside the checkout against the installed wheel.
+# Exercise the Results and descriptor fixtures outside the checkout against the installed wheel.
 "$scratch/venv/bin/python" -I - <<'PY'
 import sys
 from pathlib import Path
 
-from livingproof_evaluator_mcp import results_advisory
+from livingproof_evaluator_mcp import _offline_fake, results_advisory
 
-assert Path(results_advisory.__file__).resolve().is_relative_to(Path(sys.prefix).resolve())
+for module in (_offline_fake, results_advisory):
+    assert Path(module.__file__).resolve().is_relative_to(Path(sys.prefix).resolve())
 PY
-"$scratch/venv/bin/python" -I -m pytest -q -p no:cacheprovider --import-mode=importlib "$source_root/tests/test_results_advisory.py"
+"$scratch/venv/bin/python" -I -m pytest -q -p no:cacheprovider --import-mode=importlib \
+  "$source_root/tests/test_results_advisory.py" "$source_root/tests/test_installed_offline_descriptor.py"

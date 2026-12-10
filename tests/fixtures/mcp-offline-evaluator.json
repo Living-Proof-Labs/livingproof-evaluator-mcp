@@ -1,0 +1,11 @@
+{
+  "format": "livingproof-evaluator-implementation/2",
+  "id": "mcp-offline-fixture",
+  "grading": "none",
+  "package": {"name": "livingproof-evaluator-mcp"},
+  "runtime": {"python": "3.12"},
+  "entrypoint": {"module": "livingproof_evaluator_mcp._offline_fake"},
+  "arguments": ["{evidence_manifest}", "--out", "{result}"],
+  "exit_codes": {"0": "result", "2": "refused"},
+  "result": "livingproof-evaluator-result/2.0.0"
+}
