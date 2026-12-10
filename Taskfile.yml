@@ -24,4 +24,4 @@ tasks:
   package:
     desc: Build the wheel and source archive with locked tooling
     cmds:
-      - uv build --locked --no-build-isolation --no-python-downloads
+      - uv run --locked --no-sync --no-python-downloads python -m build --no-isolation

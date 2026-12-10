@@ -10,7 +10,7 @@ from livingproof_evaluator_mcp.cli import evaluator_mcp
 def test_discovery_through_umbrella_cli():
     entries = entry_points(group="livingproof.commands", name="evaluator-mcp")
     assert len(entries) == 1
-    assert entries[0].load() is evaluator_mcp
+    assert entries["evaluator-mcp"].load() is evaluator_mcp
 
     runner = CliRunner()
     listing = runner.invoke(main, ["--help"])
