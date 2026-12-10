@@ -1,0 +1,68 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Devcontainer smoke
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - '.devcontainer/**'
+      - '.github/workflows/devcontainer-smoke.yml'
+      - 'Taskfile.yml'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - 'src/**'
+      - 'tests/**'
+
+permissions:
+  contents: read
+
+jobs:
+  devcontainer:
+    name: Verify the committed devcontainer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install the same Dev Containers CLI used by Living Proof
+        run: npm install --prefix "$RUNNER_TEMP/devcontainer" --no-audit --no-fund @devcontainers/cli@0.89.0
+      - name: Create the actual devcontainer and exercise its installed CLI
+        shell: bash
+        run: |
+          set -euo pipefail
+          test ! -e .venv
+          test ! -e dist
+          cli="$RUNNER_TEMP/devcontainer/node_modules/.bin/devcontainer"
+          "$cli" up --workspace-folder "$GITHUB_WORKSPACE" | tee "$RUNNER_TEMP/devcontainer-up.log"
+          container_id="$(tail -n 1 "$RUNNER_TEMP/devcontainer-up.log" | jq -er 'select(.outcome == "success") | .containerId')"
+          trap 'docker rm -f "$container_id" >/dev/null' EXIT
+          "$cli" exec --workspace-folder "$GITHUB_WORKSPACE" bash -lc '
+            set -euo pipefail
+            test "$(id -un)" = vscode
+            # Creation is the only preceding command that can install this checkout.
+            test -x .venv/bin/livingproof
+            .venv/bin/livingproof evaluator-mcp --help
+            .venv/bin/livingproof evaluator-mcp status | grep -F "scaffold only"
+            task verify
+            task package
+            shopt -s nullglob
+            wheels=(dist/*.whl)
+            sources=(dist/*.tar.gz)
+            test "${#wheels[@]}" -eq 1
+            test "${#sources[@]}" -eq 1
+            test -s "${wheels[0]}"
+            test -s "${sources[0]}"
+            test -s artifacts/tests.xml
+            (cd dist && sha256sum *.whl *.tar.gz)
+          '
+      - name: Retain test evidence
+        if: "!cancelled() && hashFiles('artifacts/tests.xml') != ''"
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mcp-devcontainer-junit-${{ github.run_attempt }}
+          path: artifacts/tests.xml
+          retention-days: 14
+          if-no-files-found: error
