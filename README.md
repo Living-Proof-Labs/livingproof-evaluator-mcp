@@ -1,2 +1,35 @@
-# livingproof-evaluator-mcp
-Proposed asynchronous MCP evaluator for Living Proof runs.
+# Living Proof MCP evaluator
+
+**Status: design proposal.** This repository records the proposed proof of concept. It does not yet ship an evaluator, workflow, or hosted service.
+
+A robot trial should not have to wait for an external evaluator. Publish the first judgment from the deterministic checks, then let an authorized evaluator add a second opinion on the same run. Start with one recorded run and one external evaluator. Roboto is a candidate, not a dependency.
+
+## How a run progresses
+
+1. **Publish the preliminary judgment.** Verifier runs the trial once, records the evidence and deterministic outputs, and writes the run manifest. It records which external evaluations were requested, whether they are required or advisory, and when they are due. Reporter shows the preliminary judgment and a **Pending** entry for each outstanding evaluation.
+2. **Request the evaluation and exit.** The request identifies the run, the evaluator request, and the exact evidence and rubric to review. The GitHub job saves the request and exits without waiting. The external evaluator works independently.
+3. **Accept the response.** The evaluator returns the same Living Proof run ID and request ID with a reference to its structured result. A customer-owned intake job validates the caller, request, and result, and stores the response as a separate record. An identical retry does nothing; a conflicting response does not silently replace an accepted one.
+4. **Finalize without running the robot again.** A follow-up Verifier step reads the records for that run and publishes a final judgment when the required evaluations arrive or the deadline is reached. A scheduled check handles deadlines if no one calls back. Reporter reads the latest judgment and available results at the same URL; it does not rebuild the viewer.
+
+## One run ID, separate records
+
+Keep the original run and its evidence unchanged. Requests, evaluator responses, and any final judgment are separately identifiable records associated with the same Living Proof run ID. Do not merge the original result files or overwrite the original `run.json`.
+
+The [GitHub Actions Results adapter](https://github.com/Living-Proof-Labs/livingproof-results-github-actions) already lists and loads artifacts by workflow, name prefix, or exact reference as appropriate. For the prototype, put the Living Proof run ID in artifact names for discovery and verify it inside each payload. The existing store rejects different run manifests under the same run ID; correlation and finalization are new behavior, not duplicate run uploads handled by today's adapter.
+
+Keep **judgment** separate from **evaluation state**. A run may have a preliminary PASS and a Pending advisory. A timeout is not a robot failure. If required evidence never comes in, the final judgment should say it is inconclusive rather than claim a pass. An advisory, including a late or timed-out one, never changes the official verdict.
+
+## GitHub return path
+
+The proposed return path is [GitHub MCP's Actions tools](https://github.com/github/github-mcp-server) calling a fixed intake workflow with the run ID, request ID, and an approved result reference. GitHub still dispatches a workflow; Living Proof does not need to host a callback endpoint. The evaluator gets only the access required for the approved integration. The workflow, not the evaluator, decides what to accept and publish. Do not send credentials or raw recordings in dispatch inputs.
+
+[GitHub Actions OIDC](https://docs.github.com/en/actions/reference/security/oidc) is an option for the outbound request if the evaluator supports that trust. It does not authorize the return trip. The evaluator still needs a scoped GitHub identity; the goal is to avoid static credentials in the customer repository. Exact authorization and result transport are part of the prototype, not a claim of existing provider support.
+
+## Proof of concept
+
+- Use one saved public G1 run, one evaluator, and one customer-owned GitHub workflow.
+- Show the preliminary PASS and Pending evaluation before the response. After an authenticated reply, show the attributed advisory and final PASS at the same report URL. No robot rerun, evidence rewrite, or viewer rebuild.
+- Verify that a duplicate reply is harmless, a wrong run or request ID is rejected, and a deadline completes the judgment without inventing a result.
+- Keep scoring changes, general provider onboarding, and a managed service out of scope.
+
+Background: [Living Proof evaluator proposal #10](https://github.com/Living-Proof-Labs/livingproof-evaluator/issues/10) · [Verifier](https://github.com/Living-Proof-Labs/livingproof-verifier) · [Results](https://github.com/Living-Proof-Labs/livingproof-results) · [Reporter](https://github.com/Living-Proof-Labs/livingproof-reporter)
