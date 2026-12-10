@@ -22,9 +22,7 @@ ROOT = Path(__file__).resolve().parents[3]
         ("current", "main", "", None),
     ],
 )
-def test_pages_freshness_uses_authenticated_current_main(
-    tmp_path, response, ref, token, expected
-):
+def test_pages_freshness_uses_authenticated_current_main(tmp_path, response, ref, token, expected):
     workflow = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())
     deploy = workflow["jobs"]["deploy-docs"]
     freshness, publish = deploy["steps"][-2:]
