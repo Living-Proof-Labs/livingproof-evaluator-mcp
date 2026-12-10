@@ -6,6 +6,7 @@ from uuid import UUID
 from zoneinfo import ZoneInfo
 
 import pytest
+
 from livingproof_evaluator_mcp.advisory_state import Callback, Receipt, Request, accept, judgment
 
 NOW = datetime(2026, 12, 10, 10, tzinfo=UTC)
