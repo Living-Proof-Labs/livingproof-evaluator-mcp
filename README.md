@@ -4,12 +4,67 @@
 
 A robot trial should not have to wait for an external evaluator. Publish the first judgment from the deterministic checks, then let an authorized evaluator add a second opinion on the same run. Start with one recorded run and one external evaluator. Roboto is a candidate, not a dependency.
 
+## Connect the systems
+
+These are two separately authorized connections. The evaluator can be Roboto or another service that implements the evaluation contract.
+
+```mermaid
+sequenceDiagram
+    actor Customer
+    participant Repo as Customer GitHub repo
+    participant Eval as Evaluator MCP endpoint
+    participant GH as GitHub MCP server
+
+    Customer->>Repo: Configure the evaluator, rubric, and deadline
+    Customer->>Eval: Approve access to the selected evidence
+    opt Evaluator supports GitHub Actions OIDC
+        Customer->>Eval: Trust the designated GitHub job identity
+    end
+    Customer->>GH: Authorize the evaluator's scoped GitHub identity
+    Note over Repo,Eval: Outbound: the GitHub job requests an evaluation
+    Note over Eval,GH: Return: the evaluator calls the fixed intake workflow
+```
+
 ## How a run progresses
 
 1. **Publish the preliminary judgment.** Verifier runs the trial once, records the evidence and deterministic outputs, and writes the run manifest. It records which external evaluations were requested, whether they are required or advisory, and when they are due. Reporter shows the preliminary judgment and a **Pending** entry for each outstanding evaluation.
 2. **Request the evaluation and exit.** The request identifies the run, the evaluator request, and the exact evidence and rubric to review. The GitHub job saves the request and exits without waiting. The external evaluator works independently.
 3. **Accept the response.** The evaluator returns the same Living Proof run ID and request ID with a reference to its structured result. A customer-owned intake job validates the caller, request, and result, and stores the response as a separate record. An identical retry does nothing; a conflicting response does not silently replace an accepted one.
 4. **Finalize without running the robot again.** A follow-up Verifier step reads the records for that run and publishes a final judgment when the required evaluations arrive or the deadline is reached. A scheduled check handles deadlines if no one calls back. Reporter reads the latest judgment and available results at the same URL; it does not rebuild the viewer.
+
+### Sequence: from preliminary to final
+
+The open arrows are asynchronous: the first workflow exits after submission, and the result starts a separate workflow.
+
+```mermaid
+sequenceDiagram
+    participant Verify as Verify job
+    participant History as GitHub Actions history
+    participant Eval as External evaluator
+    participant GH as GitHub MCP
+    participant Final as Intake and finalization jobs
+    participant View as Reporter
+
+    Verify->>Verify: Run the trial and deterministic checks once
+    Verify->>History: Save evidence, preliminary judgment, and pending request
+    Verify->>Eval: Submit via MCP with run ID, request ID, and evidence reference
+    Eval-->>Verify: Acknowledge receipt
+    Note over Verify,Eval: Verify exits without waiting for the judgment
+    View->>History: Show preliminary judgment and Pending via published JSON
+
+    alt Evaluator replies before deadline
+        Eval-)GH: Return run ID, request ID, and result reference
+        GH-)Final: Dispatch the fixed intake workflow
+        Final->>History: Validate request and save a separate evaluator record
+    else Deadline expires
+        Note over Final,History: Scheduled job finds the overdue pending request
+    end
+
+    Final->>History: Publish final judgment when ready or overdue
+    View->>History: Show latest judgment and available results via published JSON
+```
+
+Reporter reads the published JSON, not GitHub's artifact API. The history store stays behind the Results adapter and publishing job.
 
 ## One run ID, separate records
 
