@@ -70,6 +70,22 @@ jobs:
           path: dist/
           retention-days: 14
           if-no-files-found: error
+  system-test:
+    # The shared mock evaluator checks runtime compatibility, not MCP behavior.
+    name: MCP candidate compatibility (not required)
+    needs: package-candidate
+    if: >-
+      !cancelled() && needs.package-candidate.result == 'success' &&
+      github.event_name == 'pull_request'
+    uses: Living-Proof-Labs/livingproof/.github/workflows/system-test.yml@f5ddac0d002bef86f94f83893fa8473b0c2eb775 # v5.0.0
+    permissions:
+      contents: read
+      actions: read
+    with:
+      # An absent output must fail artifact lookup, not run the baseline.
+      candidate-artifact: ${{ needs.package-candidate.outputs.artifact-name || 'missing-required-mcp-candidate-wheel' }}
+      summary-label: MCP candidate compatibility (shared mocks only)
+      artifact-prefix: mcp-candidate
   verification-gate:
     name: Repository verification gate
     if: always()
