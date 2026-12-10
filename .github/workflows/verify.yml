@@ -82,7 +82,8 @@ jobs:
       contents: read
       actions: read
     with:
-      candidate-artifact: ${{ needs.package-candidate.outputs.artifact-name }}
+      # An absent output must fail artifact lookup, not run the baseline.
+      candidate-artifact: ${{ needs.package-candidate.outputs.artifact-name || 'missing-required-mcp-candidate-wheel' }}
       summary-label: MCP candidate compatibility (shared mocks only)
       artifact-prefix: mcp-candidate
   verification-gate:
