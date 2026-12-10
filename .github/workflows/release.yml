@@ -8,7 +8,25 @@ permissions:
   contents: read
 jobs:
   verify:
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/verify.yml
+  system-test:
+    # Keep this beside release so an advisory failure cannot block publication.
+    name: MCP candidate compatibility (not required)
+    needs: verify
+    if: >-
+      !cancelled() && needs.verify.result == 'success' &&
+      github.event_name == 'push' && github.ref == 'refs/heads/main'
+    uses: Living-Proof-Labs/livingproof/.github/workflows/system-test.yml@f5ddac0d002bef86f94f83893fa8473b0c2eb775 # v5.0.0
+    permissions:
+      contents: read
+      actions: read
+    with:
+      candidate-artifact: ${{ needs.verify.outputs.candidate-artifact }}
+      summary-label: MCP candidate compatibility (shared mocks only)
+      artifact-prefix: mcp-candidate
   release:
     needs: verify
     if: >-
