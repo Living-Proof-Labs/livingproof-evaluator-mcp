@@ -1,5 +1,7 @@
 # Living Proof MCP evaluator
 
+[Read the published manual](https://docs.livingprooflabs.com/livingproof-evaluator-mcp/).
+
 **Status: design proposal.** This repository records the proposed proof of concept and provides an installable CLI scaffold. It does not ship an evaluator or hosted service.
 
 A robot trial should not have to wait for an external evaluator. Publish the first judgment from the deterministic checks, then let an authorized evaluator add a second opinion on the same run. Start with one recorded run and one external evaluator. Roboto is a candidate, not a dependency.
