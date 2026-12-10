@@ -28,7 +28,7 @@ tasks:
   manual:setup:
     desc: Install hash-locked manual tools in an isolated environment
     cmds:
-      - uv venv --python 3.12 .venv-docs
+      - uv venv --allow-existing --python 3.12 .venv-docs
       - uv pip sync --python .venv-docs/bin/python --require-hashes tools/manual/requirements.lock
   manual:build:
     desc: Build the repository manual
