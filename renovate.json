@@ -1,6 +1,7 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "description": "Use the shared consumer schedule for evaluator dependencies. Keep updates manual until trusted required checks protect the merge queue.",
+  "enabled": true,
   "extends": [
     "github>Living-Proof-Labs/collaboration-guidelines:renovate-batching/consumers#v10.0.9"
   ],
