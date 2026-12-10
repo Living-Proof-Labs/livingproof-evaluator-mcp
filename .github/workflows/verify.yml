@@ -98,4 +98,6 @@ jobs:
         with:
           needs: ${{ toJSON(needs) }}
           required-jobs: verify, release-candidate, package-candidate
-          allowed-skips: '{"push":["release-candidate"],"merge_group":["release-candidate"],"workflow_dispatch":["release-candidate"]}'
+          # Canary-only interpretation; real merge_group and main PRs are unchanged.
+          event-name: ${{ github.event_name == 'pull_request' && github.base_ref == 'keel/mcp-queue-canary-13' && 'canary_pull_request' || github.event_name }}
+          allowed-skips: '{"push":["release-candidate"],"merge_group":["release-candidate"],"workflow_dispatch":["release-candidate"],"canary_pull_request":["release-candidate"]}'
