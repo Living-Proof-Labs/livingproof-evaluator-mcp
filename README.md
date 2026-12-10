@@ -1,8 +1,14 @@
 # Living Proof MCP evaluator
 
-**Status: design proposal.** This repository records the proposed proof of concept. It does not yet ship an evaluator, workflow, or hosted service.
+**Status: design proposal.** This repository records the proposed proof of concept and provides an installable CLI scaffold. It does not ship an evaluator or hosted service.
 
 A robot trial should not have to wait for an external evaluator. Publish the first judgment from the deterministic checks, then let an authorized evaluator add a second opinion on the same run. Start with one recorded run and one external evaluator. Roboto is a candidate, not a dependency.
+
+## Develop the scaffold
+
+Open the shared devcontainer, then run `task verify` and `task package`. From its project environment, run `.venv/bin/livingproof evaluator-mcp --help` or `.venv/bin/livingproof evaluator-mcp status`. The scaffold does not contact a provider or evaluate a run.
+
+Protected main publishes versioned GitHub release assets. The separate [PyPI setup](https://github.com/Living-Proof-Labs/livingproof-evaluator-mcp/issues/3) reserves the workflow filename `publish-pypi.yml` and the deployment environment `pypi`; this scaffold does not publish to PyPI.
 
 ## Connect the systems
 
