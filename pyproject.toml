@@ -1,0 +1,36 @@
+[build-system]
+requires = ["hatchling>=1.27", "hatch-vcs>=0.5"]
+build-backend = "hatchling.build"
+
+[project]
+name = "livingproof-evaluator-mcp"
+dynamic = ["version"]
+description = "Living Proof CLI scaffold for a future asynchronous MCP evaluator."
+readme = "README.md"
+requires-python = ">=3.12"
+license = "Apache-2.0"
+dependencies = ["click>=8.1"]
+
+[project.entry-points."livingproof.commands"]
+evaluator-mcp = "livingproof_evaluator_mcp.cli:evaluator_mcp"
+
+[dependency-groups]
+dev = ["build>=1.6.1", "hatchling>=1.27", "hatch-vcs>=0.5", "livingproof>=4.8.7", "pytest>=8.4.2", "ruff>=0.14.2"]
+
+[tool.hatch.version]
+source = "vcs"
+
+[tool.hatch.version.raw-options]
+local_scheme = "no-local-version"
+fallback_version = "0.1.dev0"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/livingproof_evaluator_mcp"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"

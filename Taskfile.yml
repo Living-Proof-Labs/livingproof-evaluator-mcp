@@ -1,0 +1,27 @@
+# SPDX-License-Identifier: Apache-2.0
+version: "3"
+
+tasks:
+  setup:
+    desc: Sync locked dependencies into the project environment
+    cmds:
+      - uv sync --locked --no-python-downloads
+  check:
+    desc: Check Python with locked Ruff
+    cmds:
+      - uv run --locked --no-sync --no-python-downloads ruff check .
+      - uv run --locked --no-sync --no-python-downloads ruff format --check .
+  test:
+    desc: Run installed plugin tests and retain JUnit evidence
+    cmds:
+      - mkdir -p artifacts
+      - uv run --locked --no-sync --no-python-downloads pytest --junitxml=artifacts/tests.xml
+  verify:
+    desc: Run checks and tests
+    cmds:
+      - task check
+      - task test
+  package:
+    desc: Build the wheel and source archive with locked tooling
+    cmds:
+      - uv build --locked --no-build-isolation --no-python-downloads

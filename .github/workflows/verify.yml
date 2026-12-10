@@ -1,0 +1,85 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Verify
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+  merge_group:
+    types: [checks_requested]
+  workflow_call:
+    outputs:
+      candidate-artifact:
+        description: Name of the tested wheel, sdist, and checksum artifact
+        value: ${{ jobs.package-candidate.outputs.artifact-name }}
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+      - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
+        with:
+          version: '3.54.0'
+      - run: |
+          task setup
+          task verify
+      - name: Retain test evidence
+        if: "!cancelled() && hashFiles('artifacts/tests.xml') != ''"
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mcp-junit-${{ github.run_attempt }}
+          path: artifacts/tests.xml
+          if-no-files-found: error
+  release-candidate:
+    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+    uses: Living-Proof-Labs/release-action/.github/workflows/semantic-release-candidate.yml@d344c3ab5fd51db5529dde3e2f69bbc07a660320 # v1.5.0
+  package-candidate:
+    needs: release-candidate
+    if: >-
+      !cancelled() &&
+      (needs.release-candidate.result == 'success' || needs.release-candidate.result == 'skipped')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      artifact-name: ${{ env.CANDIDATE_ARTIFACT }}
+    env:
+      CANDIDATE_ARTIFACT: mcp-candidate-dist-${{ github.event.pull_request.head.sha || github.sha }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+      - name: Build candidate wheel, source archive and checksums
+        uses: Living-Proof-Labs/pypi-action/.github/actions/package-python@308f1e5f4990069a4646dcc663a07b7f84f59241 # v1.3.0
+        with:
+          version: ${{ needs.release-candidate.outputs.pep440-version }}
+          smoke-import: livingproof_evaluator_mcp.cli
+      - name: Verify umbrella CLI with the exact candidate wheel
+        shell: bash
+        run: bash tools/smoke-installed-wheel.sh dist
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ${{ env.CANDIDATE_ARTIFACT }}
+          path: dist/
+          retention-days: 14
+          if-no-files-found: error
+  verification-gate:
+    name: Repository verification gate
+    if: always()
+    needs: [verify, release-candidate, package-candidate]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - uses: Living-Proof-Labs/release-action/.github/actions/verification-gate@d344c3ab5fd51db5529dde3e2f69bbc07a660320 # v1.5.0
+        with:
+          needs: ${{ toJSON(needs) }}
+          required-jobs: verify, release-candidate, package-candidate
+          allowed-skips: '{"push":["release-candidate"],"merge_group":["release-candidate"],"workflow_dispatch":["release-candidate"]}'

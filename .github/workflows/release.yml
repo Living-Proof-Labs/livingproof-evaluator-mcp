@@ -1,0 +1,91 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Release
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    uses: ./.github/workflows/verify.yml
+  release:
+    needs: verify
+    if: >-
+      !cancelled() && github.repository == 'Living-Proof-Labs/livingproof-evaluator-mcp' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      vars.RELEASES_ENABLED != 'false' && needs.verify.result == 'success'
+    permissions:
+      contents: write
+    uses: Living-Proof-Labs/release-action/.github/workflows/semantic-release.yml@d344c3ab5fd51db5529dde3e2f69bbc07a660320 # v1.5.0
+    with:
+      draft-release: true
+  package:
+    needs: release
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' && github.ref_protected &&
+      needs.release.outputs.draft-created == 'true' &&
+      needs.release.outputs.git-tag == format('v{0}', needs.release.outputs.version) &&
+      needs.release.outputs.commit == github.sha
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      artifact-id: ${{ steps.assets.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ needs.release.outputs.git-tag }}
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - name: Require the exact release commit
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+      - name: Build tagged wheel, source archive and checksums
+        id: package
+        uses: Living-Proof-Labs/pypi-action/.github/actions/package-python@308f1e5f4990069a4646dcc663a07b7f84f59241 # v1.3.0
+        with:
+          smoke-import: livingproof_evaluator_mcp.cli
+      - name: Require the exact release version
+        env:
+          PACKAGE_VERSION: ${{ steps.package.outputs.version }}
+          RELEASE_VERSION: ${{ needs.release.outputs.version }}
+        run: test "$PACKAGE_VERSION" = "$RELEASE_VERSION"
+      - name: Verify umbrella CLI with the exact release wheel
+        shell: bash
+        run: bash tools/smoke-installed-wheel.sh dist
+      - id: assets
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mcp-release-${{ github.run_attempt }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 14
+  publish:
+    needs: [release, package]
+    if: >-
+      !cancelled() && github.ref == 'refs/heads/main' && github.ref_protected &&
+      needs.package.result == 'success' && needs.release.outputs.commit == github.sha &&
+      needs.package.outputs.artifact-id != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.package.outputs.artifact-id }}
+          path: dist/
+          merge-multiple: true
+      - name: Check exact release archive bytes
+        working-directory: dist
+        run: sha256sum --strict -c SHA256SUMS
+      - name: Attach assets and publish the draft
+        uses: Living-Proof-Labs/release-action/.github/actions/publish-draft-release@d344c3ab5fd51db5529dde3e2f69bbc07a660320 # v1.5.0
+        with:
+          asset-policy: strict
+          tag: ${{ needs.release.outputs.git-tag }}
+          assets: |
+            dist/*.whl
+            dist/*.tar.gz
+            dist/SHA256SUMS
