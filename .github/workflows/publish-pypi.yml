@@ -95,7 +95,11 @@ jobs:
           artifact-ids: ${{ needs.prepare.outputs.artifact-id }}
           path: pypi-dist/
           merge-multiple: true
-      - name: Recheck and publish the original bytes with Trusted Publishing
-        uses: Living-Proof-Labs/pypi-action/.github/actions/publish-pypi@308f1e5f4990069a4646dcc663a07b7f84f59241 # v1.3.0
+      - name: Recheck the original bytes after transfer
+        uses: Living-Proof-Labs/pypi-action/.github/actions/verify-pypi@308f1e5f4990069a4646dcc663a07b7f84f59241 # v1.3.0
         with:
           checksums: ${{ needs.prepare.outputs.checksums }}
+      - name: Publish through Trusted Publishing
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: pypi-dist/
