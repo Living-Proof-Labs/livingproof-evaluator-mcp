@@ -168,3 +168,55 @@ def test_fixture_module_refuses_nonfixture_input_or_output_overwrite(tmp_path):
     result = subprocess.run([*cmd, str(evidence)], cwd=tmp_path, timeout=10, check=False)
     assert result.returncode == 2
     assert evidence.read_bytes() == original
+
+
+def test_human_preview_uses_saved_pass_without_rewriting_results(tmp_path):
+    evidence = tmp_path / "evidence.json"
+    save(evidence, {})
+    config = tmp_path / "verifier.json"
+    save(
+        config,
+        {
+            "format": "livingproof-verifier-config/1.0.0",
+            "trial": {"name": "preview", "evidence_manifest": evidence.name},
+            "evaluators": [],
+        },
+    )
+    grader = files("livingproof_evaluator_mock") / "descriptors" / "mock-evaluator-pass.json"
+    source = tmp_path / "saved-report"
+    original = verify_fixture(tmp_path, config, source, [grader])
+    assert original.manifest["verdict"] == "PASS"
+    (source / "index.html").write_text("original viewer", encoding="utf-8")
+    (source / "style.css").write_text("/* original stylesheet */", encoding="utf-8")
+    before = tree(source)
+
+    repo = Path(__file__).resolve().parents[1]
+    fixture = load(repo / "tests/fixtures/human-evaluation-preview.json")
+    fixture["rationale"] += " <script>not executable</script>"
+    sample = tmp_path / "synthetic-review.json"
+    save(sample, fixture)
+    output = tmp_path / "preview"
+    subprocess.run(
+        [
+            sys.executable,
+            str(repo / "tools/human-review-preview.py"),
+            "--report",
+            str(source),
+            "--fixture",
+            str(sample),
+            "--output",
+            str(output),
+        ],
+        check=True,
+        capture_output=True,
+        timeout=10,
+    )
+
+    record = load(output / "human-evaluation.json")
+    assert record["run_id"] == original.id
+    assert record["run_sha256"] == sha256((original.folder / "run.json").read_bytes()).hexdigest()
+    page = (output / "index.html").read_text(encoding="utf-8")
+    assert "ADVISORY" in page and "PASS" in page and "Synthetic example" in page
+    assert "<script>" not in page and "&lt;script&gt;not executable" in page
+    assert 'href="report/index.html"' in page and 'href="report/style.css"' in page
+    assert tree(source) == before == tree(output / "report")
