@@ -10,7 +10,9 @@ WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/publish-pypi
 def test_pypi_verifies_bytes_before_calling_uploader_directly():
     workflow = WORKFLOW.read_text(encoding="utf-8")
     publish = workflow.split("\n  publish:\n", 1)[1]
-    actions = re.findall(r"^\s+(?:- )?uses: ([\w./-]+)@([a-f0-9]{40})(?=\s|$)", publish, re.M)
+    actions = re.findall(
+        r"^\s+(?:- )?uses: ([\w./-]+)@([a-f0-9]{40})(?=\s|$)", publish, re.MULTILINE
+    )
     # A nested uploader can select the parent composite's Docker image.
     assert [action for action, _sha in actions] == [
         "actions/download-artifact",
