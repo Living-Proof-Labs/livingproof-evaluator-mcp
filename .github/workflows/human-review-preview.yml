@@ -44,4 +44,6 @@ jobs:
           printf '%s\n' '### MCP human evaluation preview' \
             "[Download the preview]($PREVIEW_URL). Extract and open index.html." \
             'The advisory review is synthetic. The underlying PASS report is unchanged.' \
+            'To rehearse with ChatGPT, share only the artifact link and say: “Review this report with me.”' \
+            'The guide is in the ZIP. This rehearsal stops at a draft; it does not send an evaluation.' \
             >> "$GITHUB_STEP_SUMMARY"
