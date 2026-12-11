@@ -104,3 +104,58 @@ def test_exact_runner_entry_point_writes_one_new_file(context, inputs, tmp_path)
     assert json.loads(original)["rationale"] == rationale
     assert subprocess.run(command, env=env, capture_output=True, check=False).returncode != 0
     assert target.read_bytes() == original
+
+
+def test_capture_is_exact_and_separate_from_branch_rejection(context, inputs, tmp_path):
+    payload = inputs | {"rationale": "  Kept exactly: “mock” and <text>  "}
+    event = tmp_path / "event.json"
+    event.write_text(json.dumps({"inputs": payload, "unrelated": {"omit": True}}))
+    env = (
+        os.environ
+        | context
+        | {
+            "GITHUB_REF": "refs/heads/keel/practice",
+            "GITHUB_EVENT_PATH": str(event),
+            "RUNNER_TEMP": str(tmp_path),
+        }
+    )
+    command = [sys.executable, str(Path(practice_intake.__file__))]
+    capture = subprocess.run(
+        [*command, "--capture-payload"], env=env, check=True, capture_output=True
+    )
+    captured = tmp_path / "submitted-payload.json"
+    assert json.loads(captured.read_bytes()) == payload
+    assert b"<text>" not in capture.stdout + capture.stderr
+    assert subprocess.run(command, env=env, capture_output=True, check=False).returncode != 0
+    assert not (tmp_path / "livingproof-practice-review.json").exists()
+    assert json.loads(captured.read_bytes()) == payload
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("GITHUB_ACTOR_ID", "999"),
+        ("GITHUB_TRIGGERING_ACTOR", "someone-else"),
+        ("GITHUB_RUN_ATTEMPT", "2"),
+        ("GITHUB_REPOSITORY", "another/repo"),
+        ("GITHUB_EVENT_NAME", "push"),
+    ],
+)
+def test_refuse_capture_with_untrusted_provenance(context, inputs, key, value):
+    with pytest.raises(ValueError):
+        practice_intake.capture_payload(context | {key: value}, {"inputs": inputs})
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"extra": "not a declared input"},
+        {"rationale": "mock" + " " * 300},
+        {"rationale": "\t" + "mock"},
+        {"verdict": False},
+        {"run_id": "a different run"},
+    ],
+)
+def test_refuse_capture_of_unexpected_inputs(context, inputs, change):
+    with pytest.raises(ValueError):
+        practice_intake.capture_payload(context, {"inputs": inputs | change})
