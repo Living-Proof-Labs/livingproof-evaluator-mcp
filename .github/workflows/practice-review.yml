@@ -1,18 +1,18 @@
 # SPDX-License-Identifier: Apache-2.0
-name: Record a practice review
+name: Receive a review submission
 on:
   workflow_dispatch:
     inputs:
       run_id:
-        description: "Living Proof practice run ID"
+        description: "Living Proof Results run ID"
         required: true
         type: string
       request_id:
-        description: "Practice request ID (practice-01, practice-02, or practice-03)"
+        description: "Review request ID"
         required: true
         type: string
       verdict:
-        description: "Human-selected practice verdict"
+        description: "Human-selected verdict"
         required: true
         type: choice
         options:
@@ -20,7 +20,7 @@ on:
           - FAIL
           - ADVISORY
       rationale:
-        description: "Public mock text only; saved exactly in a downloadable artifact (300 chars max)"
+        description: "Reason for the verdict. Saved verbatim in a downloadable artifact."
         required: true
         type: string
 
@@ -35,21 +35,12 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - name: Capture the submitted mock payload
-        run: python3 src/livingproof_evaluator_mcp/practice_intake.py --capture-payload
+      - name: Capture the submitted payload
+        run: python3 src/livingproof_evaluator_mcp/practice_intake.py
       - name: Retain the submitted payload
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: submitted-payload-${{ github.run_id }}
           path: ${{ runner.temp }}/submitted-payload.json
-          if-no-files-found: error
-          retention-days: 14
-      - name: Validate and record the practice review
-        run: python3 src/livingproof_evaluator_mcp/practice_intake.py
-      - name: Retain the practice review
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: practice-review-${{ github.run_id }}
-          path: ${{ runner.temp }}/livingproof-practice-review.json
           if-no-files-found: error
           retention-days: 14
