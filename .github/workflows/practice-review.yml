@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Record a practice review
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Living Proof practice run ID"
+        required: true
+        type: string
+      request_id:
+        description: "Practice request ID (practice-01, practice-02, or practice-03)"
+        required: true
+        type: string
+      verdict:
+        description: "Human-selected practice verdict"
+        required: true
+        type: choice
+        options:
+          - PASS
+          - FAIL
+          - ADVISORY
+      rationale:
+        description: "Public mock rationale only (one line, at most 300 characters)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  record:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Validate and record the practice review
+        run: python3 src/livingproof_evaluator_mcp/practice_intake.py
+      - name: Retain the practice review
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: practice-review-${{ github.run_id }}
+          path: ${{ runner.temp }}/livingproof-practice-review.json
+          if-no-files-found: error
+          retention-days: 14
