@@ -34,6 +34,7 @@ jobs:
         with:
           name: mcp-human-evaluation-preview-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/mcp-human-evaluation
+          include-hidden-files: true
           if-no-files-found: error
           retention-days: 14
       - name: Link the preview in the system-test summary
