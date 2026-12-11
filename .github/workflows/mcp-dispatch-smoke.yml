@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: Apache-2.0
+name: MCP dispatch smoke
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Confirm dispatch reached GitHub Actions
+        run: printf '%s\n' 'GitHub MCP dispatch smoke passed'
