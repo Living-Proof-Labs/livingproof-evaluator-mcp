@@ -20,7 +20,7 @@ on:
           - FAIL
           - ADVISORY
       rationale:
-        description: "Public mock rationale only (one line, at most 300 characters)"
+        description: "Public mock text only; saved exactly in a downloadable artifact (300 chars max)"
         required: true
         type: string
 
@@ -35,6 +35,15 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - name: Capture the submitted mock payload
+        run: python3 src/livingproof_evaluator_mcp/practice_intake.py --capture-payload
+      - name: Retain the submitted payload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: submitted-payload-${{ github.run_id }}
+          path: ${{ runner.temp }}/submitted-payload.json
+          if-no-files-found: error
+          retention-days: 14
       - name: Validate and record the practice review
         run: python3 src/livingproof_evaluator_mcp/practice_intake.py
       - name: Retain the practice review
