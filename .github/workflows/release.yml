@@ -116,6 +116,34 @@ jobs:
             dist/*.whl
             dist/*.tar.gz
             dist/SHA256SUMS
+  queue-pypi:
+    # Neither GitHub release publication nor Pages depends on this relay or PyPI.
+    # The separate receiver waits for this exact sender job.
+    needs: [release, package, publish]
+    if: >-
+      !cancelled() &&
+      needs.release.result == 'success' &&
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      github.repository == 'Living-Proof-Labs/livingproof-evaluator-mcp' && github.ref_protected &&
+      needs.release.outputs.draft-created == 'true' &&
+      needs.release.outputs.git-tag == format('v{0}', needs.release.outputs.version) &&
+      needs.release.outputs.commit == github.sha &&
+      needs.package.result == 'success' &&
+      needs.publish.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    concurrency:
+      group: mcp-pypi-queue-${{ github.sha }}
+      cancel-in-progress: false
+    steps:
+      - uses: Living-Proof-Labs/pypi-action/.github/actions/dispatch-pypi@308f1e5f4990069a4646dcc663a07b7f84f59241 # v1.3.0
+        with:
+          tag: ${{ needs.release.outputs.git-tag }}
+          source-sha: ${{ github.sha }}
+          source-event: push-attempt
   build-manual:
     needs: [release, publish]
     if: >-

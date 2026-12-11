@@ -10,7 +10,7 @@ A robot trial should not have to wait for an external evaluator. Publish the fir
 
 Open the shared devcontainer, then run `task verify` and `task package`. From its project environment, run `.venv/bin/livingproof evaluator-mcp --help` or `.venv/bin/livingproof evaluator-mcp status`. The scaffold does not contact a provider or evaluate a run.
 
-Protected main publishes versioned GitHub release assets. The separate [PyPI setup](https://github.com/Living-Proof-Labs/livingproof-evaluator-mcp/issues/3) reserves the workflow filename `publish-pypi.yml` and the deployment environment `pypi`; this scaffold does not publish to PyPI.
+Protected main publishes immutable GitHub release assets first. For releases made with the PyPI workflow enabled, the same wheel and source archive are verified and sent to PyPI through [Trusted Publishing](https://github.com/Living-Proof-Labs/livingproof-evaluator-mcp/issues/3) (`publish-pypi.yml`, environment `pypi`). Earlier GitHub releases are not replayed.
 
 ## What the offline test proves
 
