@@ -10,6 +10,9 @@ from pathlib import Path
 
 from livingproof_results import check_conformance, run_ids, verify_run
 
+GUIDE_PATH = "review-instructions-v1.md"
+MANIFEST_PATH = "review-manifest.json"
+
 
 def build(source: Path, fixture: Path, output: Path) -> None:
     check_conformance(source)
@@ -38,6 +41,7 @@ def build(source: Path, fixture: Path, output: Path) -> None:
         "run_id": run_id,
         "run_sha256": sha256(original_manifest).hexdigest(),
     }
+    guide = (Path(__file__).resolve().parents[1] / "docs" / GUIDE_PATH).read_bytes()
     output.mkdir()
     saved_report = output / "report"
     shutil.copytree(source, saved_report)
@@ -50,6 +54,17 @@ def build(source: Path, fixture: Path, output: Path) -> None:
     def label(field: str) -> str:
         return escape(review[field])
 
+    (output / GUIDE_PATH).write_bytes(guide)
+    discovery = {
+        "format": "livingproof-review-discovery/1",
+        "mode": "read-only-preview",
+        "run_id": run_id,
+        "saved_report": "report/index.html",
+        "saved_run": f"report/runs/{run_id}/run.json",
+        "saved_run_sha256": review["run_sha256"],
+        "review_guide": {"version": 1, "path": GUIDE_PATH, "sha256": sha256(guide).hexdigest()},
+    }
+    (output / MANIFEST_PATH).write_text(json.dumps(discovery, indent=2) + "\n", "utf-8")
     (output / "human-evaluation.json").write_text(json.dumps(review, indent=2) + "\n", "utf-8")
     (output / "index.html").write_text(
         f"""<!doctype html>
@@ -59,6 +74,8 @@ def build(source: Path, fixture: Path, output: Path) -> None:
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Human evaluation preview | Living Proof</title>
   <link rel="stylesheet" href="report/style.css">
+  <link rel="describedby" type="text/markdown" href="{GUIDE_PATH}">
+  <link rel="alternate" type="application/json" title="Review manifest" href="{MANIFEST_PATH}">
 </head>
 <body>
   <header class="page-header"><div class="page-header-inner">
@@ -85,6 +102,7 @@ def build(source: Path, fixture: Path, output: Path) -> None:
       <ul>
         <li><a href="report/index.html">Open the unchanged verification report</a></li>
         <li><a href="human-evaluation.json">Read the separate review record</a></li>
+        <li><a href="{GUIDE_PATH}">Review instructions</a></li>
       </ul>
     </section>
   </main>

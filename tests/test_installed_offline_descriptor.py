@@ -14,12 +14,11 @@ from uuid import UUID
 
 import pytest
 from jsonschema import Draft202012Validator
+from livingproof_evaluator_mcp.advisory_state import Callback, accept, judgment
+from livingproof_evaluator_mcp.results_advisory import request_from_run
 from livingproof_evaluator_schema import SCHEMA_ROOT
 from livingproof_results import verify_run
 from referencing import Registry, Resource
-
-from livingproof_evaluator_mcp.advisory_state import Callback, accept, judgment
-from livingproof_evaluator_mcp.results_advisory import request_from_run
 
 DESCRIPTOR = Path(__file__).parent / "fixtures" / "mcp-offline-evaluator.json"
 NOW = datetime(2026, 12, 10, 10, tzinfo=UTC)
@@ -219,4 +218,19 @@ def test_human_preview_uses_saved_pass_without_rewriting_results(tmp_path):
     assert "ADVISORY" in page and "PASS" in page and "Synthetic example" in page
     assert "<script>" not in page and "&lt;script&gt;not executable" in page
     assert 'href="report/index.html"' in page and 'href="report/style.css"' in page
+    guide = (output / "review-instructions-v1.md").read_bytes()
+    discovery = load(output / "review-manifest.json")
+    assert discovery["review_guide"] == {
+        "version": 1,
+        "path": "review-instructions-v1.md",
+        "sha256": sha256(guide).hexdigest(),
+    }
+    assert guide == (repo / "docs/review-instructions-v1.md").read_bytes()
+    assert discovery["mode"] == "read-only-preview"
+    assert discovery["run_id"] == original.id
+    assert (output / discovery["saved_run"]).read_bytes() == (
+        original.folder / "run.json"
+    ).read_bytes()
+    assert 'rel="describedby" type="text/markdown" href="review-instructions-v1.md"' in page
+    assert 'href="review-manifest.json"' in page
     assert tree(source) == before == tree(output / "report")
