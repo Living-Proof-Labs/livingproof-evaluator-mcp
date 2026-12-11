@@ -28,6 +28,14 @@ jobs:
       candidate-artifact: ${{ needs.verify.outputs.candidate-artifact || 'missing-required-mcp-candidate-wheel' }}
       summary-label: MCP candidate compatibility (shared mocks only)
       artifact-prefix: mcp-candidate
+  human-review-preview:
+    name: MCP human evaluation preview (not required)
+    needs: system-test
+    uses: ./.github/workflows/human-review-preview.yml
+    permissions:
+      contents: read
+    with:
+      source-report: mcp-candidate-report-pass-${{ github.run_id }}-${{ github.run_attempt }}
   release:
     needs: verify
     if: >-
@@ -166,7 +174,7 @@ jobs:
       - name: Require the exact release source
         run: test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
       - id: build
-        uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/build-manual@64040a8e86a338823f626e54cee58e459a773a42 # v1.2.2
+        uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/build-manual@bbfcca6a52dc90ec06253f831a5a8f9e91bfba40 # v1.2.3
         with:
           mode: release
           version: ${{ needs.release.outputs.version }}

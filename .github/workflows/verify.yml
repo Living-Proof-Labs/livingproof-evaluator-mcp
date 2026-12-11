@@ -86,6 +86,14 @@ jobs:
       candidate-artifact: ${{ needs.package-candidate.outputs.artifact-name || 'missing-required-mcp-candidate-wheel' }}
       summary-label: MCP candidate compatibility (shared mocks only)
       artifact-prefix: mcp-candidate
+  human-review-preview:
+    name: MCP human evaluation preview (not required)
+    needs: system-test
+    uses: ./.github/workflows/human-review-preview.yml
+    permissions:
+      contents: read
+    with:
+      source-report: mcp-candidate-report-pass-${{ github.run_id }}-${{ github.run_attempt }}
   verification-gate:
     name: Repository verification gate
     if: always()

@@ -78,3 +78,12 @@ example submission, not a fixture baked into the workflow.
 3. Confirm it's a submission receipt only. No evaluator record was generated
    and the original Results were not modified. An expired input artifact
    or a missing receipt is not a completed dry run.
+
+## Offline system-test preview
+
+The compatibility system test publishes a separate **MCP human evaluation preview** artifact on
+pull requests and main. Extract it and open `index.html` for one illustrative hallway review.
+The report links to the unchanged mock verification run (serve the extracted directory over
+HTTP to use that viewer). The advisory example is fictional and does not claim that the mock run
+contains hallway video or physical evidence. This preview neither contacts the plugin nor
+submits an evaluation. Late-result ingestion and native Reporter integration remain separate.
