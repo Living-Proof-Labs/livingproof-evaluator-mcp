@@ -14,11 +14,12 @@ from uuid import UUID
 
 import pytest
 from jsonschema import Draft202012Validator
-from livingproof_evaluator_mcp.advisory_state import Callback, accept, judgment
-from livingproof_evaluator_mcp.results_advisory import request_from_run
 from livingproof_evaluator_schema import SCHEMA_ROOT
 from livingproof_results import verify_run
 from referencing import Registry, Resource
+
+from livingproof_evaluator_mcp.advisory_state import Callback, accept, judgment
+from livingproof_evaluator_mcp.results_advisory import request_from_run
 
 DESCRIPTOR = Path(__file__).parent / "fixtures" / "mcp-offline-evaluator.json"
 NOW = datetime(2026, 12, 10, 10, tzinfo=UTC)
