@@ -1,0 +1,28 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "living-proof-verification",
+  "version": "0.1.0",
+  "description": "Review saved Living Proof robot verification results and draft a human evaluation.",
+  "author": {
+    "name": "Living Proof Labs"
+  },
+  "repository": "https://github.com/Living-Proof-Labs/livingproof-evaluator-mcp",
+  "license": "Apache-2.0",
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "Living Proof Verification",
+        "shortDescription": "Review saved robot verification results",
+        "longDescription": "Review a saved run with its evidence and evaluator findings. Draft a human evaluation without changing the original run.",
+        "developerName": "Living Proof Labs",
+        "category": "Productivity",
+        "capabilities": [
+          "Read"
+        ],
+        "defaultPrompt": [
+          "Review a saved Living Proof verification run with me."
+        ]
+      }
+    }
+  }
+}
