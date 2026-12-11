@@ -1,0 +1,16 @@
+{
+  "format": "livingproof-review-discovery/1",
+  "mode": "read-only-preview",
+  "run_id": "01a26452-086f-724e-8b76-0009ea3c7e33",
+  "review_guide": {
+    "version": 1,
+    "path": "review-instructions-v1.md"
+  },
+  "source": {
+    "repository": "Living-Proof-Labs/livingproof-evaluator-mcp",
+    "workflow_run": 48749333254,
+    "attempt": 1,
+    "artifact_id": 16502696888,
+    "archive_sha256": "1c9feeef4a3e4e8e4e27984a36c8d25b6f5921d3e1530baed324feb3931e659e"
+  }
+}
