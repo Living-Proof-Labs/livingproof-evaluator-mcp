@@ -1,0 +1,9 @@
+{
+  "format": "livingproof-human-review-preview/1",
+  "synthetic": true,
+  "reviewer": "Example human reviewer",
+  "assisting_client": "ChatGPT (simulated)",
+  "verdict": "ADVISORY",
+  "rationale": "Look at the approach to the corner, not just the exit. In this fictional hallway example, sampled video frames show the robot reaching the exit upright, while the simulated pose trace suggests heading drift before a wall contact. Reaching the exit does not establish clean clearance. The samples cannot establish what caused the drift, how long contact lasted, or whether it would recur.",
+  "evidence_example": "In the fictional review, the human checked sampled video frames and the assistant read the simulated pose trace. Neither claim applies to the attached mock run."
+}
