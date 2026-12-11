@@ -23,7 +23,7 @@ dev = [
     "pytest>=8.4.2",
     "ruff>=0.14.2",
     "livingproof-evaluator==4.3.5",
-    "livingproof-verifier==11.6.0",
+    "livingproof-verifier==11.8.0",
     "jsonschema>=4.23.0",
 ]
 
