@@ -104,3 +104,10 @@ def test_runner_writes_only_the_exact_receipt(context, payload, tmp_path):
     assert not (tmp_path / "livingproof-practice-review.json").exists()
     assert subprocess.run(command, env=env, capture_output=True, check=False).returncode != 0
     assert target.read_bytes() == original
+
+
+def test_omitted_or_blank_bundle_keeps_legacy_receipt(context, payload):
+    assert (
+        practice_intake.capture_payload(context, {"inputs": payload | {"review_bundle": ""}})
+        == payload
+    )

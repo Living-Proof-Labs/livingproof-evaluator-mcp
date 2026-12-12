@@ -23,6 +23,10 @@ on:
         description: "Reason for the verdict. Saved verbatim in a downloadable artifact."
         required: true
         type: string
+      review_bundle:
+        description: "Optional base64 ZIP: one Markdown review and small image attachments (40 KiB ZIP)."
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -41,6 +45,8 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: submitted-payload-${{ github.run_id }}
-          path: ${{ runner.temp }}/submitted-payload.json
+          path: |
+            ${{ runner.temp }}/submitted-payload.json
+            ${{ runner.temp }}/review-bundle/
           if-no-files-found: error
           retention-days: 14
