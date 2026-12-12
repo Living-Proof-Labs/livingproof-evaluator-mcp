@@ -87,3 +87,35 @@ The report links to the unchanged mock verification run (serve the extracted dir
 HTTP to use that viewer). The advisory example is fictional and does not claim that the mock run
 contains hallway video or physical evidence. This preview neither contacts the plugin nor
 submits an evaluation. Late-result ingestion and native Reporter integration remain separate.
+
+## Submit a Markdown review with images
+
+The same workflow accepts an optional `review_bundle` input: a base64-encoded
+ZIP containing exactly one UTF-8 Markdown file and optional PNG, JPEG, GIF,
+or WebP images. The Markdown filename and folder layout are up to the author.
+For example, if `notes/review.md` refers to
+`![Heading before contact](../figures/heading.png)`, put both files at those
+paths in the ZIP. Use relative links that stay within the bundle. The intake
+preserves the original file bytes and folder layout; it does not render or
+execute Markdown, fetch its links, or accept HTML or SVG files.
+
+The ZIP may be at most 40 KiB, with at most 32 entries and 2 MiB unpacked.
+This lets the existing GitHub Actions plugin send a small bundle as a string
+input. For larger recordings or screenshots, a separate upload path is needed.
+Use ordinary relative filenames, avoiding hidden paths, symlinks, names that
+differ only by case, and absolute paths.
+
+Keep the four existing inputs and add `review_bundle` to the same dispatch.
+Before calling the tool, show the human one preview with the destination,
+both IDs, verdict, verbatim rationale, exact Markdown, and attached file
+previews or paths and checksums. Ask **Submit this exact evaluation?** Only
+dispatch the reviewed bytes after approval. Do not print the encoded ZIP in
+the approval prompt or the job log.
+
+The existing receipt still records the submitted inputs. For a rich review
+the downloadable artifact also includes the validated files under
+`review-bundle/`. This is a GitHub receipt, not a published evaluation.
+Living Proof Results uses a report-level `index.json` to list runs; each
+`run.json` registers the evaluator record and its attachments. The evaluator
+does not supply a second run index for the Markdown bundle. Native Reporter
+rendering and republishing remain separate.
