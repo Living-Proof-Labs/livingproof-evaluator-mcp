@@ -111,3 +111,34 @@ def test_omitted_or_blank_bundle_keeps_legacy_receipt(context, payload):
         practice_intake.capture_payload(context, {"inputs": payload | {"review_bundle": ""}})
         == payload
     )
+
+
+def test_runner_binds_new_receipt_to_caller_and_exact_payload(context, payload, tmp_path):
+    from hashlib import sha256
+
+    event = tmp_path / "event.json"
+    event.write_text(json.dumps({"inputs": payload | {"assisting_client": "claude"}}))
+    env = (
+        os.environ
+        | context
+        | {
+            "GITHUB_EVENT_PATH": str(event),
+            "RUNNER_TEMP": str(tmp_path),
+            "GITHUB_RUN_ID": "27",
+            "GITHUB_WORKFLOW_REF": f"{practice_intake.REPOSITORY}/{practice_intake.INTAKE}@refs/heads/main",
+        }
+    )
+    subprocess.run(
+        [sys.executable, str(Path(practice_intake.__file__))],
+        env=env,
+        capture_output=True,
+        check=True,
+    )
+    raw = (tmp_path / "submitted-payload.json").read_bytes()
+    meta = json.loads((tmp_path / "accepted-review.json").read_bytes())
+    assert json.loads(raw) == payload | {"assisting_client": "claude"}
+    assert meta["actor"] == "aroller"
+    assert meta["actor_id"] == context["GITHUB_ACTOR_ID"]
+    assert meta["payload_sha256"] == sha256(raw).hexdigest()
+    assert meta["workflow_run_id"] == "27"
+    assert "assisting_client" not in meta

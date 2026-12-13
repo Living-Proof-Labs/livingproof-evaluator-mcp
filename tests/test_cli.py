@@ -18,14 +18,14 @@ def test_discovery_through_umbrella_cli():
     assert "evaluator-mcp" in listing.output
     result = runner.invoke(main, ["evaluator-mcp", "--help"])
     assert result.exit_code == 0, result.output
-    assert "Evaluation is not implemented yet." in result.output
+    assert "Prepare human-assisted evaluation reports" in result.output
 
 
 def test_status_and_version_never_evaluate():
     runner = CliRunner()
     status = runner.invoke(main, ["evaluator-mcp", "status"])
     assert status.exit_code == 0, status.output
-    assert "scaffold only" in status.output
+    assert "offline report composition" in status.output
     identity = runner.invoke(main, ["evaluator-mcp", "--version"])
     assert identity.exit_code == 0, identity.output
     assert version("livingproof-evaluator-mcp") in identity.output

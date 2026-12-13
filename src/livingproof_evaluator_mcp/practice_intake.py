@@ -5,6 +5,8 @@ import json
 import os
 import re
 import shutil
+from datetime import UTC, datetime
+from hashlib import sha256
 from pathlib import Path
 
 if __package__:
@@ -17,6 +19,15 @@ REVIEWER = ("aroller", "312949")
 VERDICTS = frozenset({"PASS", "FAIL", "ADVISORY"})
 FIELDS = frozenset({"run_id", "request_id", "verdict", "rationale"})
 BUNDLE_FIELD = "review_bundle"
+CLIENT_FIELD = "assisting_client"
+CLIENTS = {
+    "chatgpt": "ChatGPT",
+    "claude": "Claude",
+    "grok": "Grok",
+    "antigravity": "Antigravity Remote",
+}
+RECEIPT_FORMAT = "livingproof-accepted-review/1"
+INTAKE = ".github/workflows/practice-review.yml"
 # Match the published Living Proof Results v2 run manifest ID.
 RUN_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 REQUEST_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
@@ -41,11 +52,11 @@ def capture_payload(context, event):
     inputs = event.get("inputs") if isinstance(event, dict) else None
     if (
         not isinstance(inputs, dict)
-        or not FIELDS <= inputs.keys() <= FIELDS | {BUNDLE_FIELD}
+        or not FIELDS <= inputs.keys() <= FIELDS | {BUNDLE_FIELD, CLIENT_FIELD}
         or any(not isinstance(value, str) for value in inputs.values())
     ):
         raise ValueError(
-            "Send run_id, request_id, verdict, rationale, and optionally review_bundle as strings."
+            "Send run_id, request_id, verdict, rationale, and optional review_bundle and assisting_client as strings."
         )
     if not RUN_ID.fullmatch(inputs["run_id"]):
         raise ValueError("Use the lowercase UUIDv7 run ID from the Results manifest.")
@@ -60,7 +71,9 @@ def capture_payload(context, event):
         and all(character.isprintable() or character in "\r\n\t" for character in rationale)
     ):
         raise ValueError("Provide a nonempty rationale of at most 2,000 characters.")
-    return {key: value for key, value in inputs.items() if key != BUNDLE_FIELD or value}
+    if inputs.get(CLIENT_FIELD) not in (None, "", *CLIENTS):
+        raise ValueError("Choose a supported assisting client or leave it blank.")
+    return {key: value for key, value in inputs.items() if key in FIELDS or value}
 
 
 def write_receipt(folder, payload):
@@ -92,7 +105,28 @@ def main():
         source = Path(os.environ["GITHUB_EVENT_PATH"])
         event = json.loads(source.read_text(encoding="utf-8"))
         payload = capture_payload(os.environ, event)
-        write_receipt(Path(os.environ["RUNNER_TEMP"]), payload)
+        folder = Path(os.environ["RUNNER_TEMP"])
+        write_receipt(folder, payload)
+        run_id = os.environ.get("GITHUB_RUN_ID", "")
+        if (
+            re.fullmatch(r"[1-9][0-9]*", run_id)
+            and os.environ.get("GITHUB_WORKFLOW_REF") == f"{REPOSITORY}/{INTAKE}@refs/heads/main"
+        ):
+            metadata = {
+                "format": RECEIPT_FORMAT,
+                "repository": REPOSITORY,
+                "workflow": INTAKE,
+                "workflow_run_id": run_id,
+                "actor": os.environ["GITHUB_ACTOR"],
+                "actor_id": os.environ["GITHUB_ACTOR_ID"],
+                "accepted_at": datetime.now(UTC).isoformat(),
+                "payload_sha256": sha256(
+                    (folder / "submitted-payload.json").read_bytes()
+                ).hexdigest(),
+            }
+            with (folder / "accepted-review.json").open("x", encoding="utf-8") as handle:
+                json.dump(metadata, handle, indent=2)
+                handle.write("\n")
     except (KeyError, OSError, ValueError) as exc:
         raise SystemExit(f"Submitted payload not saved: {exc}") from exc
     print("Captured the submitted payload. No evaluator record was written.")

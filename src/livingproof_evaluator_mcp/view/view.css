@@ -1,0 +1,22 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+html, body { margin: 0; }
+body { color: var(--text, #17212b); font-family: var(--font, system-ui, sans-serif); }
+main { box-sizing: border-box; padding: 12px; }
+h2 { margin: 0 0 8px; font-size: 1.125rem; }
+p { margin: 0 0 6px; line-height: 1.5; }
+.muted { color: var(--muted, #52606d); }
+.providers { display: flex; flex-wrap: wrap; gap: 8px; }
+.providers a, #copy-prompt {
+  padding: 6px 10px;
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  color: inherit;
+  background: transparent;
+  font: inherit;
+  font-weight: 600;
+}
+#launch a[aria-disabled="true"] { border-color: var(--muted, #52606d); color: var(--muted, #52606d); }
+#provider-note, #launch-unavailable:not([hidden]), #local-note:not([hidden]) { margin-top: 8px; }
+#antigravity-copy:not([hidden]) { display: grid; gap: 6px; margin-top: 10px; }
+#review-prompt { box-sizing: border-box; width: 100%; font: inherit; }
+#copy-prompt { justify-self: start; cursor: pointer; }

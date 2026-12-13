@@ -14,6 +14,9 @@ dependencies = ["click>=8.1", "livingproof-results>=2.6.0,<3"]
 [project.entry-points."livingproof.commands"]
 evaluator-mcp = "livingproof_evaluator_mcp.cli:evaluator_mcp"
 
+[project.entry-points."livingproof.evaluator_views"]
+ai-agent = "livingproof_evaluator_mcp"
+
 [dependency-groups]
 dev = [
     "build>=1.6.1",

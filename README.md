@@ -111,3 +111,37 @@ The proposed return path is [GitHub MCP's Actions tools](https://github.com/gith
 - Keep scoring changes, general provider onboarding, and a managed service out of scope.
 
 Background: [Living Proof evaluator proposal #10](https://github.com/Living-Proof-Labs/livingproof-evaluator/issues/10) · [Verifier](https://github.com/Living-Proof-Labs/livingproof-verifier) · [Results](https://github.com/Living-Proof-Labs/livingproof-results) · [Reporter](https://github.com/Living-Proof-Labs/livingproof-reporter)
+
+## Add human-assisted evaluation to a saved report
+
+With evaluator-mcp and a Reporter version that supports evaluator views
+installed in the same environment, prepare a new report input from an existing
+Results run:
+
+```sh
+livingproof evaluator-mcp compose-review-run \
+  --run saved-results/runs/"$RUN_ID" \
+  --output report-results/runs/"$RUN_ID" \
+  --public-run-url "https://reports.example/site/print/$RUN_ID/"
+```
+
+Rebuild the index in `report-results` with Living Proof Results and pass that
+directory to Reporter. Use a URL that the viewer is intentionally allowed to
+share. Omit the option for a private or offline report. The installed evaluator
+supplies the **AI Agent** offer and the versioned Markdown guide; opening the
+offer leaves no pending request.
+
+After a review has been accepted, add `--receipt PATH` for each extracted
+artifact from a verified run of the designated intake workflow. Select the
+artifact by the authorized workflow run, not by a name supplied in a chat.
+Composition checks the receipt's recorded actor and digest; it is not a
+signature verifier and cannot make an arbitrary local file trusted. Older
+receipts without `accepted-review.json` are not imported. The workflow verifies
+the GitHub caller separately from the optional, self-reported
+`assisting_client`.
+
+Each accepted request becomes its own non-grading result, for example
+**aroller + ChatGPT** and **aroller + Claude**. The exact rationale, Markdown,
+and image bytes stay in linked evaluator files. The original saved Results
+and verdict do not change. Automatic publication and inline rendering of
+the submitted Markdown and images are not part of this first pass.

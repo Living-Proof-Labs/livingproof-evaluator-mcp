@@ -1,0 +1,257 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Compose a report input from an immutable saved run and trusted review receipts."""
+
+import json
+import re
+import shutil
+from datetime import UTC, datetime
+from hashlib import sha256
+from importlib.metadata import version
+from importlib.resources import files
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from urllib.parse import urlsplit
+
+from livingproof_results import Run
+from livingproof_results.run import media_type_for, write_json_atomic
+
+from .practice_intake import CLIENTS, INTAKE, RECEIPT_FORMAT, REPOSITORY, REVIEWER, capture_payload
+from .results_advisory import _manifest_bytes, _unique_object
+from .review_bundle import decode_bundle
+
+OFFER = "ai-agent"
+RESULT_FORMAT = "livingproof-evaluator-result/2.0.0"
+GUIDE = "review-instructions-v2.md"
+
+
+def _public_url(url: str | None, run_id: str) -> str | None:
+    if url is None:
+        return None
+    parsed = urlsplit(url)
+    if (
+        parsed.scheme != "https"
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.query
+        or parsed.fragment
+        or any(c.isspace() or c == "\\" for c in url)
+        or not parsed.path.endswith((f"/run/{run_id}/", f"/print/{run_id}/"))
+    ):
+        raise ValueError("Use an explicitly shareable HTTPS run or printable URL for this run.")
+    return url
+
+
+def _read_receipt(folder: Path, run_id: str):
+    # The caller selects an artifact from the authorized GitHub workflow. The
+    # digest binds its two files; it does not authenticate arbitrary local files.
+    meta = json.loads((folder / "accepted-review.json").read_bytes())
+    raw = (folder / "submitted-payload.json").read_bytes()
+    actor, actor_id = REVIEWER
+    if (
+        not isinstance(meta, dict)
+        or meta.get("format") != RECEIPT_FORMAT
+        or meta.get("repository") != REPOSITORY
+        or meta.get("workflow") != INTAKE
+        or meta.get("actor") != actor
+        or meta.get("actor_id") != actor_id
+        or not re.fullmatch(r"[1-9][0-9]*", str(meta.get("workflow_run_id")))
+        or meta.get("payload_sha256") != sha256(raw).hexdigest()
+    ):
+        raise ValueError("Review receipt provenance or payload checksum does not match.")
+    payload = capture_payload(
+        {
+            "GITHUB_EVENT_NAME": "workflow_dispatch",
+            "GITHUB_REPOSITORY": REPOSITORY,
+            "GITHUB_RUN_ATTEMPT": "1",
+            "GITHUB_ACTOR": actor,
+            "GITHUB_ACTOR_ID": actor_id,
+            "GITHUB_TRIGGERING_ACTOR": actor,
+        },
+        {"inputs": json.loads(raw)},
+    )
+    if payload["run_id"] != run_id:
+        raise ValueError("Review receipt belongs to another saved run.")
+    if "accepted_at" not in meta:
+        raise ValueError("Acceptance timestamp is missing.")
+    accepted_at = datetime.fromisoformat(str(meta["accepted_at"]))
+    if accepted_at.tzinfo is None:
+        raise ValueError("Acceptance timestamp must include a timezone.")
+    return meta, payload, accepted_at.astimezone(UTC).isoformat().replace("+00:00", "Z")
+
+
+def _result(evaluator_id, title, purpose, details, timestamp, source_digest, facts=()):
+    release = version("livingproof-evaluator-mcp").replace(".dev", "-dev.")
+    return {
+        "format": RESULT_FORMAT,
+        "evaluator": {
+            "id": evaluator_id,
+            "version": release,
+            "execution": "deterministic",
+            "display_name": title,
+            "publisher": "Living Proof Labs",
+            "icon": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">'
+            '<path d="M4 4h16v12H9l-5 4z" fill="none" stroke="currentColor"/></svg>',
+        },
+        "inputs": [
+            {
+                "role": "source-run",
+                "uri": "evaluators/ai-agent/output/source-run.json",
+                "sha256": source_digest,
+            }
+        ],
+        "timestamps": {"started_at": timestamp, "completed_at": timestamp},
+        "descriptor": {
+            "title": title,
+            "purpose": purpose,
+            "version": release,
+            "kind": "Human review",
+            "source": "Living Proof Labs",
+            "tier": "observation",
+            "findings": [],
+            "details_copy": details,
+            "facts": [
+                {"state": "setting", "label": label, "detail": value} for label, value in facts
+            ],
+        },
+    }
+
+
+def _record(stage, manifest, evaluator_id, result, output, verdict="INCONCLUSIVE"):
+    if any(entry["id"] == evaluator_id for entry in manifest["evaluators"]):
+        raise ValueError("The saved run already has this evaluator ID.")
+    prefix = f"evaluators/{evaluator_id}/"
+    result_path = prefix + "result.json"
+    payloads = {result_path: (json.dumps(result, indent=2) + "\n").encode()}
+    payloads.update({prefix + "output/" + str(path): data for path, data in output.items()})
+    for relative, data in payloads.items():
+        target = stage / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("xb") as handle:
+            handle.write(data)
+        manifest["artifacts"].append(
+            {
+                "id": relative,
+                "path": relative,
+                "role": "evaluator-result" if relative == result_path else "evaluator-output",
+                "evaluator": evaluator_id,
+                "trial": manifest["trial"]["name"],
+                "sha256": sha256(data).hexdigest(),
+                "media_type": media_type_for(relative),
+            }
+        )
+    manifest["evaluators"].append(
+        {
+            "id": evaluator_id,
+            "version": result["evaluator"]["version"],
+            "verdict": verdict,
+            "grading": "none",
+            "result_format": RESULT_FORMAT,
+            "artifacts": list(payloads),
+        }
+    )
+
+
+def compose(run_folder: Path, output: Path, receipts=(), *, public_run_url=None):
+    """Write a separate verified Results run for Reporter; never change the source."""
+    if (
+        output.exists()
+        or output.is_symlink()
+        or output.resolve().is_relative_to(run_folder.resolve())
+    ):
+        raise ValueError("Choose a new output folder outside the saved run.")
+    if run_folder.is_symlink():
+        raise ValueError("Use the saved run folder directly, not a symbolic link.")
+    source_bytes = _manifest_bytes(run_folder / "run.json")
+    source = Run(run_folder, json.loads(source_bytes, object_pairs_hook=_unique_object)).verify()
+    source_digest = sha256(source_bytes).hexdigest()
+    share_url = _public_url(public_run_url, source.id)
+    accepted = [_read_receipt(folder, source.id) for folder in receipts]
+    request_ids = [payload["request_id"] for _, payload, _ in accepted]
+    if len(set(request_ids)) != len(request_ids):
+        raise ValueError("Use exactly one accepted receipt per review request ID.")
+    if any(entry["id"] == OFFER for entry in source.manifest["evaluators"]):
+        raise ValueError("Use the original Results run, not a previously composed copy.")
+
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=output.parent) as tmp:
+        stage = Path(tmp) / "run"
+        stage.mkdir()
+        manifest = json.loads(json.dumps(source.manifest))
+        for artifact in source.artifacts:
+            target = stage / artifact.path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source.path(artifact), target)
+
+        instructions = files("livingproof_evaluator_mcp").joinpath(GUIDE).read_bytes()
+        _record(
+            stage,
+            manifest,
+            OFFER,
+            _result(
+                OFFER,
+                "AI Agent",
+                "Evaluate this saved run with an AI assistant.",
+                "Open the review instructions to discuss the evidence and decide whether to submit.",
+                manifest["started_at"],
+                source_digest,
+            ),
+            {
+                GUIDE: instructions,
+                "offer.json": json.dumps({"run_url": share_url}).encode(),
+                "source-run.json": source_bytes,
+            },
+        )
+        for meta, payload, accepted_at in accepted:
+            actor = meta["actor"]
+            provider = CLIENTS.get(payload.get("assisting_client"), "Not recorded")
+            title = (
+                f"{actor} + {provider}" if provider != "Not recorded" else f"{actor} · Human review"
+            )
+            token = sha256(payload["request_id"].encode()).hexdigest()
+            evaluator_id = f"human-review-{token[:32]}"
+            attachments = (
+                decode_bundle(payload["review_bundle"]) if payload.get("review_bundle") else {}
+            )
+            details = payload["rationale"]
+            # The shared descriptor is plain text. Retain the full unmodified
+            # rationale separately even when its rendering requires normalization.
+            display = " ".join(details.translate(str.maketrans({"<": "‹", ">": "›"})).split())
+            _record(
+                stage,
+                manifest,
+                evaluator_id,
+                _result(
+                    evaluator_id,
+                    title,
+                    "Human evaluation of the saved run; does not grade the run.",
+                    (display[:999] + "…") if len(display) > 1000 else display,
+                    accepted_at,
+                    source_digest,
+                    (
+                        ("Human reviewer", actor),
+                        ("Assisting client (reported)", provider),
+                        ("Submitted verdict", payload["verdict"]),
+                    ),
+                ),
+                {
+                    "human-review.json": (
+                        json.dumps(
+                            {
+                                "review": {
+                                    k: v for k, v in payload.items() if k != "review_bundle"
+                                },
+                                "accepted_by": meta,
+                                "source_run_sha256": source_digest,
+                            },
+                            indent=2,
+                        )
+                        + "\n"
+                    ).encode(),
+                    **{"bundle/" + str(path): data for path, data in attachments.items()},
+                },
+                verdict=payload["verdict"] if payload["verdict"] != "ADVISORY" else "INCONCLUSIVE",
+            )
+        Run(stage, manifest).verify()
+        write_json_atomic(stage / "run.json", manifest)
+        stage.rename(output)
