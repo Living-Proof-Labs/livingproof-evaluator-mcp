@@ -45,7 +45,7 @@ jobs:
             # Creation is the only preceding command that can install this checkout.
             test -x .venv/bin/livingproof
             .venv/bin/livingproof evaluator-mcp --help
-            .venv/bin/livingproof evaluator-mcp status | grep -F "scaffold only"
+            .venv/bin/livingproof evaluator-mcp status | grep -F "offline report composition"
             task verify
             task package
             shopt -s nullglob

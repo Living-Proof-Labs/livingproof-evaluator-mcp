@@ -15,8 +15,16 @@ from referencing import Registry, Resource
 
 from livingproof_evaluator_mcp.cli import evaluator_mcp
 from livingproof_evaluator_mcp.practice_intake import INTAKE, RECEIPT_FORMAT, REPOSITORY
-from livingproof_evaluator_mcp.report_reviews import compose
+from livingproof_evaluator_mcp.report_reviews import _evaluator_version, compose
 from livingproof_evaluator_mcp.review_bundle import decode_bundle
+
+
+@pytest.mark.parametrize(
+    ("package_version", "semver"),
+    [("0.1.dev1", "0.1.0-dev.1"), ("1.6.1.dev1", "1.6.1-dev.1"), ("1.6.1", "1.6.1")],
+)
+def test_evaluator_version_normalizes_hatch_development_builds(package_version, semver):
+    assert _evaluator_version(package_version) == semver
 
 
 @pytest.fixture

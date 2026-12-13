@@ -80,8 +80,16 @@ def _read_receipt(folder: Path, run_id: str):
     return meta, payload, accepted_at.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
+def _evaluator_version(package_version: str) -> str:
+    # Hatch can emit an untagged fallback such as 0.1.dev1; Results needs SemVer.
+    core, separator, development = package_version.partition(".dev")
+    if re.fullmatch(r"\d+\.\d+", core):
+        core += ".0"
+    return f"{core}-dev.{development}" if separator else core
+
+
 def _result(evaluator_id, title, purpose, details, timestamp, source_digest, facts=()):
-    release = version("livingproof-evaluator-mcp").replace(".dev", "-dev.")
+    release = _evaluator_version(version("livingproof-evaluator-mcp"))
     return {
         "format": RESULT_FORMAT,
         "evaluator": {
