@@ -49,11 +49,15 @@ def test_complete_manual_and_exact_source() -> None:
     assert (HTML / "assets/brand.css").read_bytes() == brand_path.read_bytes()
 
 
-def test_design_status_diagrams_and_standalone_link() -> None:
+def test_review_manual_and_agent_only_design() -> None:
     landing = (HTML / "index.html").read_text()
     overview = (HTML / "overview.html").read_text()
-    assert "Design proposal" in landing and 'href="overview.html"' in landing
-    assert "Evaluation is not implemented" in landing
+    assert 'href="overview.html"' in landing
+    assert 'href="docs/human-review-submission.html"' in landing
+    assert "saved run" in landing
+    review = (HTML / "docs/human-review-submission.html").read_text()
+    assert "submit-review.yml" in review and "dry_run: true" in review
+    assert "Agent-only evaluation design" in overview
     assert len(re.findall(r'<[^>]+class="[^"]*\bmermaid\b[^"]*"[^>]*>', overview)) == 2
     assert "Authorize the evaluator" in overview
     assert "Publish final judgment" in overview

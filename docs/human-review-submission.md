@@ -34,3 +34,10 @@ and Verifier's validation and indexing of the updated snapshot.
 The PR's verification workflow builds a downloadable report preview with a
 synthetic review. This exercises the report format without dispatching a
 review or writing to run history. A PR preview is not a submission route.
+
+The PR also uploads **MCP installed-view preview**: Reporter assembles a copy
+of the saved system-test run with the exact candidate wheel installed in the
+assembly environment. Extract the artifact and serve the directory, for example
+with `python -m http.server --bind 127.0.0.1 8000`. Open the report and select
+**AI Agent**. The preview has no submission destination. The published manual
+is not changed by this artifact.
