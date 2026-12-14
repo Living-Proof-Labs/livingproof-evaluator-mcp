@@ -151,18 +151,38 @@ def _record(stage, manifest, evaluator_id, result, output, verdict="INCONCLUSIVE
     result_path = prefix + "result.json"
     payloads = {result_path: (json.dumps(result, indent=2) + "\n").encode()}
     payloads.update({prefix + "output/" + str(path): data for path, data in output.items()})
+    titles = {
+        GUIDE: ("Review instructions", "How to review this run and approve an exact submission."),
+        "offer.json": ("AI review options", "The public run link used to open an AI review."),
+        "source-run.json": ("Original run manifest", "The saved run metadata before reviews."),
+        "human-review.json": (
+            "Human review record",
+            "The approved evaluation and reviewer identity.",
+        ),
+    }
     for relative, data in payloads.items():
         target = stage / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         with target.open("xb") as handle:
             handle.write(data)
+        if relative == result_path:
+            title, description = (
+                f"{result['descriptor']['title']} result",
+                result["descriptor"]["purpose"],
+            )
+        else:
+            name = relative.removeprefix(prefix + "output/")
+            title, description = titles.get(
+                name, (Path(name).name, "File submitted with the approved human evaluation.")
+            )
         manifest["artifacts"].append(
             {
-                "id": relative,
                 "path": relative,
                 "role": "evaluator-result" if relative == result_path else "evaluator-output",
-                "evaluator": evaluator_id,
-                "trial": manifest["trial"]["name"],
+                "producer": evaluator_id,
+                "title": title,
+                "description": description,
+                "size_bytes": len(data),
                 "sha256": sha256(data).hexdigest(),
                 "media_type": media_type_for(relative),
             }
@@ -171,10 +191,10 @@ def _record(stage, manifest, evaluator_id, result, output, verdict="INCONCLUSIVE
         {
             "id": evaluator_id,
             "version": result["evaluator"]["version"],
+            "title": result["descriptor"]["title"],
             "verdict": verdict,
             "grading": "none",
             "result_format": RESULT_FORMAT,
-            "artifacts": list(payloads),
         }
     )
 

@@ -74,9 +74,6 @@ def verify_fixture(root, config, output, descriptors):
 
 
 def test_installed_descriptor_and_separate_offline_lifecycle(tmp_path):
-    evidence = tmp_path / "evidence.json"
-    save(evidence, {"format": "livingproof-mcp-offline-fixture/1"})
-    evidence_bytes = evidence.read_bytes()
     grader = tmp_path / "grader.json"
     grade_mock = files("livingproof_evaluator_mock") / "descriptors" / "mock-evaluator-pass.json"
     grade_descriptor = {**load(grade_mock), "grading": "robot"}
@@ -86,8 +83,8 @@ def test_installed_descriptor_and_separate_offline_lifecycle(tmp_path):
     save(
         config,
         {
-            "format": "livingproof-verifier-config/1.0.0",
-            "trial": {"name": "offline-fixture", "evidence_manifest": evidence.name},
+            "format": "livingproof-verifier-config/2.0.0",
+            "trial": {"name": "mcp-offline-fixture"},
             "evaluators": [],
         },
     )
@@ -105,16 +102,18 @@ def test_installed_descriptor_and_separate_offline_lifecycle(tmp_path):
 
     # This is a separate synthetic Verifier run to invoke the synchronous ABI.
     # There is no hook for invoking an evaluator asynchronously on an existing run.
-    # Keep this fixture out of graded runs: Verifier 11.6.0 combines even "none"
-    # evaluator verdicts into its aggregate, and a valid advisory has no verdict.
+    # Keep the synthetic advisory fixture separate from the saved graded run.
     implementation = load(DESCRIPTOR)
     validate("implementation.schema.json", implementation)
     demo = verify_fixture(tmp_path, config, tmp_path / "descriptor-proof", [DESCRIPTOR])
     assert [(record["id"], record["grading"]) for record in demo.manifest["evaluators"]] == [
         (implementation["id"], "none")
     ]
-    (artifact,) = demo.find(role="evaluator-result", evaluator=implementation["id"])
+    (artifact,) = demo.find(role="evaluator-result", producer=implementation["id"])
     output = demo.path(artifact)
+    (evidence_artifact,) = demo.find(role="evidence-manifest")
+    evidence = demo.path(evidence_artifact)
+    evidence_bytes = evidence.read_bytes()
     advisory = load(output)
     validate("evaluator-result.schema.json", advisory)
     assert advisory["format"] == implementation["result"]
@@ -163,7 +162,7 @@ def test_fixture_module_refuses_nonfixture_input_or_output_overwrite(tmp_path):
     result = subprocess.run([*cmd, str(output)], cwd=tmp_path, timeout=10, check=False)
     assert result.returncode == 2
     assert not output.exists()
-    save(evidence, {"format": "livingproof-mcp-offline-fixture/1"})
+    save(evidence, {"format": "livingproof-hallway-evidence/2.0.0", "id": "mcp-offline-fixture"})
     original = evidence.read_bytes()
     result = subprocess.run([*cmd, str(evidence)], cwd=tmp_path, timeout=10, check=False)
     assert result.returncode == 2
@@ -171,14 +170,12 @@ def test_fixture_module_refuses_nonfixture_input_or_output_overwrite(tmp_path):
 
 
 def test_human_preview_uses_saved_pass_without_rewriting_results(tmp_path):
-    evidence = tmp_path / "evidence.json"
-    save(evidence, {})
     config = tmp_path / "verifier.json"
     save(
         config,
         {
-            "format": "livingproof-verifier-config/1.0.0",
-            "trial": {"name": "preview", "evidence_manifest": evidence.name},
+            "format": "livingproof-verifier-config/2.0.0",
+            "trial": {"name": "preview"},
             "evaluators": [],
         },
     )

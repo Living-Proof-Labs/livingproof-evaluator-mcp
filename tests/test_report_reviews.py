@@ -96,7 +96,12 @@ def test_offer_is_available_without_any_pending_review(saved, tmp_path):
     assert run.manifest["evaluators"][:-1] == old.manifest["evaluators"]
     assert run.manifest["evaluators"][-1]["id"] == "ai-agent"
     assert len(entry_points(group="livingproof.evaluator_views", name="ai-agent")) == 1
-    assert (result / "evaluators/ai-agent/output/review-instructions-v3.md").is_file()
+    guide = run.artifact("evaluators/ai-agent/output/review-instructions-v3.md")
+    assert guide.producer == "ai-agent"
+    assert guide.title == "Review instructions"
+    assert guide.description == "How to review this run and approve an exact submission."
+    assert guide.size_bytes == len(run.path(guide).read_bytes())
+    assert run.manifest["evaluators"][-1]["title"] == "AI Agent"
     assert json.loads((result / "evaluators/ai-agent/output/offer.json").read_text()) == {
         "run_url": None
     }
