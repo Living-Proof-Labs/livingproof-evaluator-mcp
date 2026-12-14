@@ -23,9 +23,7 @@ def write_run_page(output: Path, run_id: str, verdict: str) -> None:
     offer = f"{folder}/evaluators/ai-agent/output"
     files = output / "runs" / run_id / "evaluators" / "ai-agent" / "output"
     manifest = escape((files / "source-run.json").read_text(encoding="utf-8"))
-    instructions = escape(
-        (files / "review-instructions-v3.md").read_text(encoding="utf-8")
-    )
+    instructions = escape((files / "review-instructions-v3.md").read_text(encoding="utf-8"))
     page.write_text(
         f"""<!doctype html>
 <html lang="en">
@@ -68,11 +66,7 @@ def build(
         raise ValueError("Use a new output directory outside the input report.")
     with TemporaryDirectory() as directory:
         stage = Path(directory)
-        run_url = (
-            f"{public_report_root.rstrip('/')}/run/{run_id}/"
-            if public_report_root
-            else None
-        )
+        run_url = f"{public_report_root.rstrip('/')}/run/{run_id}/" if public_report_root else None
         compose(
             saved,
             stage / "runs" / run_id,
@@ -92,9 +86,7 @@ def build(
             raise ValueError("The preview changed an original evidence file.")
     if (saved / "run.json").read_bytes() != manifest:
         raise ValueError("The preview changed the source run.")
-    views = json.loads(
-        (output / "evaluators" / "views.json").read_text(encoding="utf-8")
-    )
+    views = json.loads((output / "evaluators" / "views.json").read_text(encoding="utf-8"))
     installed = views["views"][OFFER]
     package = "livingproof-evaluator-mcp"
     if (
@@ -102,16 +94,12 @@ def build(
         or installed["version"] != version(package)
         or installed["entry"] != "evaluators/ai-agent/view/index.html"
     ):
-        raise ValueError(
-            "Reporter did not discover the view from the installed MCP wheel."
-        )
+        raise ValueError("Reporter did not discover the view from the installed MCP wheel.")
     for relative, digest in installed["files"].items():
         asset = output / "evaluators" / OFFER / "view" / relative
         if sha256(asset.read_bytes()).hexdigest() != digest:
             raise ValueError(f"Reporter view asset has the wrong digest: {relative}")
-    print(
-        f"Reporter assembled {package} {installed['version']} for saved run {run_id}."
-    )
+    print(f"Reporter assembled {package} {installed['version']} for saved run {run_id}.")
 
 
 def main() -> None:
