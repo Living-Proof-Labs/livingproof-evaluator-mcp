@@ -69,10 +69,15 @@ def build() -> None:
         (preview / path).is_file()
         for path in ("index.html", "index.json", "evaluators/ai-agent/view/index.html")
     ):
-        raise ValueError("Expected an assembled system-test report with the installed AI Agent view.")
+        raise ValueError(
+            "Expected an assembled system-test report with the installed AI Agent view."
+        )
     if preview is not None and (
         preview.is_symlink()
-        or any(item.is_symlink() or not (item.is_file() or item.is_dir()) for item in preview.rglob("*"))
+        or any(
+            item.is_symlink() or not (item.is_file() or item.is_dir())
+            for item in preview.rglob("*")
+        )
     ):
         raise ValueError("The static system-test report must contain only files and directories.")
     edition = "release" if version else "development"
@@ -138,9 +143,9 @@ def build() -> None:
         rendered = re.sub(r"\]\(([^)\s]+)\)", rewrite, text)
         if path == "docs/index.md" and preview is not None:
             rendered += (
-                '\n## System-test report\n\n'
+                "\n## System-test report\n\n"
                 '<a href="system-test/index.html">Open the saved mock PASS run</a> '
-                'with the candidate evaluator installed. This preview cannot submit a review.\n'
+                "with the candidate evaluator installed. This preview cannot submit a review.\n"
             )
         dest_file = source / destination
         dest_file.parent.mkdir(parents=True, exist_ok=True)
