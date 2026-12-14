@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from livingproof_evaluator_mcp import practice_intake
+from livingproof_evaluator_mcp import submit_review
 
 
 @pytest.fixture
@@ -17,6 +17,9 @@ def context():
         "GITHUB_REPOSITORY": "Living-Proof-Labs/livingproof-evaluator-mcp",
         "GITHUB_REF": "refs/heads/main",
         "GITHUB_RUN_ATTEMPT": "1",
+        "GITHUB_RUN_ID": "27",
+        "GITHUB_WORKFLOW_REF": f"Living-Proof-Labs/livingproof-evaluator-mcp/{submit_review.WORKFLOW}@refs/heads/main",
+        "LIVINGPROOF_REVIEWER_IDS": "312949",
         "GITHUB_ACTOR": "aroller",
         "GITHUB_ACTOR_ID": "312949",
         "GITHUB_TRIGGERING_ACTOR": "aroller",
@@ -27,26 +30,21 @@ def context():
 def payload():
     return {
         "run_id": "01a262d6-8ef7-7460-90a3-986c13a3f1a0",
+        "run_sha256": "a" * 64,
         "request_id": "review:shift-7.attempt_1",
         "verdict": "ADVISORY",
         "rationale": "  First finding\nSecond finding: “text” and <example>  ",
     }
 
 
-@pytest.mark.parametrize("ref", ["refs/heads/main", "refs/heads/keel/review"])
 @pytest.mark.parametrize("verdict", ["PASS", "FAIL", "ADVISORY"])
-def test_retains_valid_payload_without_resolving_run(context, payload, ref, verdict):
+def test_retains_valid_payload_without_resolving_run(payload, verdict):
     payload = payload | {
         "run_id": "01b789ab-cdef-7123-b456-0123456789ab",
         "request_id": "new-review-request",
         "verdict": verdict,
     }
-    assert (
-        practice_intake.capture_payload(
-            context | {"GITHUB_REF": ref}, {"inputs": payload, "outside": "not an input"}
-        )
-        == payload
-    )
+    assert submit_review.validated_review({"inputs": payload, "outside": "not an input"}) == payload
 
 
 @pytest.mark.parametrize(
@@ -57,12 +55,13 @@ def test_retains_valid_payload_without_resolving_run(context, payload, ref, verd
         ("GITHUB_TRIGGERING_ACTOR", "someone-else"),
         ("GITHUB_RUN_ATTEMPT", "2"),
         ("GITHUB_REPOSITORY", "another/repo"),
+        ("GITHUB_REF", "refs/heads/other"),
         ("GITHUB_EVENT_NAME", "push"),
     ],
 )
-def test_refuse_untrusted_provenance(context, payload, key, value):
+def test_refuse_untrusted_provenance(context, payload, key, value, tmp_path):
     with pytest.raises(ValueError):
-        practice_intake.capture_payload(context | {key: value}, {"inputs": payload})
+        submit_review.receive(context | {key: value}, {"inputs": payload}, tmp_path)
 
 
 @pytest.mark.parametrize(
@@ -79,18 +78,22 @@ def test_refuse_untrusted_provenance(context, payload, key, value):
         {"rationale": "  "},
         {"rationale": "x" * 2001},
         {"rationale": "text\x00"},
+        {"dry_run": ""},
+        {"dry_run": "maybe"},
+        {"dry_run": "true"},
+        {"run_sha256": "b" * 63},
     ],
 )
-def test_refuse_invalid_payload(context, payload, changes):
+def test_refuse_invalid_payload(payload, changes):
     with pytest.raises(ValueError):
-        practice_intake.capture_payload(context, {"inputs": payload | changes})
+        submit_review.validated_review({"inputs": payload | changes})
 
 
 def test_runner_writes_only_the_exact_receipt(context, payload, tmp_path):
     event = tmp_path / "event.json"
     event.write_text(json.dumps({"inputs": payload, "outside": "not an input"}), encoding="utf-8")
     env = os.environ | context | {"GITHUB_EVENT_PATH": str(event), "RUNNER_TEMP": str(tmp_path)}
-    command = [sys.executable, str(Path(practice_intake.__file__))]
+    command = [sys.executable, str(Path(submit_review.__file__))]
     target = tmp_path / "submitted-payload.json"
     rejected = subprocess.run(
         command, env=env | {"GITHUB_ACTOR_ID": "999"}, capture_output=True, check=False
@@ -101,16 +104,12 @@ def test_runner_writes_only_the_exact_receipt(context, payload, tmp_path):
     original = target.read_bytes()
     assert json.loads(original) == payload
     assert b"First finding" not in result.stdout + result.stderr
-    assert not (tmp_path / "livingproof-practice-review.json").exists()
     assert subprocess.run(command, env=env, capture_output=True, check=False).returncode != 0
     assert target.read_bytes() == original
 
 
-def test_omitted_or_blank_bundle_keeps_legacy_receipt(context, payload):
-    assert (
-        practice_intake.capture_payload(context, {"inputs": payload | {"review_bundle": ""}})
-        == payload
-    )
+def test_omitted_or_blank_bundle_keeps_payload(payload):
+    assert submit_review.validated_review({"inputs": payload | {"review_bundle": ""}}) == payload
 
 
 def test_runner_binds_new_receipt_to_caller_and_exact_payload(context, payload, tmp_path):
@@ -125,11 +124,11 @@ def test_runner_binds_new_receipt_to_caller_and_exact_payload(context, payload, 
             "GITHUB_EVENT_PATH": str(event),
             "RUNNER_TEMP": str(tmp_path),
             "GITHUB_RUN_ID": "27",
-            "GITHUB_WORKFLOW_REF": f"{practice_intake.REPOSITORY}/{practice_intake.INTAKE}@refs/heads/main",
+            "GITHUB_WORKFLOW_REF": context["GITHUB_WORKFLOW_REF"],
         }
     )
     subprocess.run(
-        [sys.executable, str(Path(practice_intake.__file__))],
+        [sys.executable, str(Path(submit_review.__file__))],
         env=env,
         capture_output=True,
         check=True,
@@ -142,3 +141,22 @@ def test_runner_binds_new_receipt_to_caller_and_exact_payload(context, payload, 
     assert meta["payload_sha256"] == sha256(raw).hexdigest()
     assert meta["workflow_run_id"] == "27"
     assert "assisting_client" not in meta
+
+
+def test_dry_run_validates_without_writing_receipt_or_bundle(context, payload, tmp_path):
+    event = tmp_path / "event.json"
+    event.write_text(json.dumps({"inputs": payload | {"dry_run": "true"}}))
+    env = os.environ | context | {"GITHUB_EVENT_PATH": str(event), "RUNNER_TEMP": str(tmp_path)}
+    command = [sys.executable, str(Path(submit_review.__file__))]
+    result = subprocess.run(command, env=env, capture_output=True, check=True)
+    assert b"No review was recorded" in result.stdout
+    assert list(tmp_path.iterdir()) == [event]
+    event.write_text(
+        json.dumps({"inputs": payload | {"dry_run": "true", "review_bundle": "invalid"}})
+    )
+    assert subprocess.run(command, env=env, capture_output=True, check=False).returncode != 0
+    assert list(tmp_path.iterdir()) == [event]
+    event.write_text(json.dumps({"inputs": payload | {"dry_run": "false"}}))
+    subprocess.run(command, env=env, capture_output=True, check=True)
+    assert json.loads((tmp_path / "submitted-payload.json").read_bytes())["dry_run"] == "false"
+    assert (tmp_path / "accepted-review.json").is_file()

@@ -14,9 +14,12 @@ from livingproof_results import copy_golden, golden_run, verify_run
 from referencing import Registry, Resource
 
 from livingproof_evaluator_mcp.cli import evaluator_mcp
-from livingproof_evaluator_mcp.practice_intake import INTAKE, RECEIPT_FORMAT, REPOSITORY
 from livingproof_evaluator_mcp.report_reviews import _evaluator_version, compose
 from livingproof_evaluator_mcp.review_bundle import decode_bundle
+from livingproof_evaluator_mcp.submit_review import FORMAT, WORKFLOW
+
+REPOSITORY = "Example/robot-reports"
+WORKFLOW_URL = f"https://github.com/{REPOSITORY}/actions/workflows/submit-review.yml"
 
 
 @pytest.mark.parametrize(
@@ -32,7 +35,7 @@ def saved(tmp_path):
     return golden_run(copy_golden(tmp_path / "results"))
 
 
-def make_receipt(path, run_id, client, request, verdict):
+def make_receipt(path, saved, client, request, verdict, *, run_id=None):
     png = base64.b64decode(
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+XNo0AAAAASUVORK5CYII="
     )
@@ -41,7 +44,8 @@ def make_receipt(path, run_id, client, request, verdict):
         archive.writestr("text/review.md", "# Review\n\n![Annotation](media/snapshot.png)\n")
         archive.writestr("text/media/snapshot.png", png)
     payload = {
-        "run_id": run_id,
+        "run_id": run_id or verify_run(saved).id,
+        "run_sha256": sha256((saved / "run.json").read_bytes()).hexdigest(),
         "request_id": request,
         "verdict": verdict,
         "rationale": "Drift and <contact>\nobserved.",
@@ -54,9 +58,9 @@ def make_receipt(path, run_id, client, request, verdict):
     (path / "accepted-review.json").write_text(
         json.dumps(
             {
-                "format": RECEIPT_FORMAT,
+                "format": FORMAT,
                 "repository": REPOSITORY,
-                "workflow": INTAKE,
+                "workflow": WORKFLOW,
                 "workflow_run_id": "42",
                 "actor": "aroller",
                 "actor_id": "312949",
@@ -103,12 +107,14 @@ def test_multiple_reviews_appear_as_separate_nongrading_results(saved, tmp_path)
     original = _snapshot(saved)
     old = verify_run(saved)
     receipt_a = tmp_path / "a"
-    first = make_receipt(receipt_a, old.id, "chatgpt", "review-a", "ADVISORY")
+    first = make_receipt(receipt_a, saved, "chatgpt", "review-a", "ADVISORY")
     receipt_b = tmp_path / "b"
-    make_receipt(receipt_b, old.id, "claude", "review-b", "FAIL")
+    make_receipt(receipt_b, saved, "claude", "review-b", "FAIL")
     result = tmp_path / "composed"
     url = f"https://reports.example/demo/print/{old.id}/"
-    compose(saved, result, [receipt_a, receipt_b], public_run_url=url)
+    compose(
+        saved, result, [receipt_a, receipt_b], public_run_url=url, submission_workflow=WORKFLOW_URL
+    )
     run = verify_run(result)
     assert run.id == old.id
     assert run.manifest["verdict"] == old.manifest["verdict"]
@@ -141,18 +147,19 @@ def test_multiple_reviews_appear_as_separate_nongrading_results(saved, tmp_path)
 
 def test_wrong_run_or_duplicate_or_altered_receipt_does_not_write_report(saved, tmp_path):
     out = tmp_path / "output"
-    run_id = verify_run(saved).id
     wrong = tmp_path / "wrong"
-    make_receipt(wrong, "01b789ab-cdef-7123-b456-0123456789ab", "claude", "same", "FAIL")
+    make_receipt(
+        wrong, saved, "claude", "same", "FAIL", run_id="01b789ab-cdef-7123-b456-0123456789ab"
+    )
     with pytest.raises(ValueError, match="another saved run"):
-        compose(saved, out, [wrong])
+        compose(saved, out, [wrong], submission_workflow=WORKFLOW_URL)
     right = tmp_path / "right"
-    make_receipt(right, run_id, "claude", "same", "FAIL")
+    make_receipt(right, saved, "claude", "same", "FAIL")
     with pytest.raises(ValueError, match="request ID"):
-        compose(saved, out, [right, right])
+        compose(saved, out, [right, right], submission_workflow=WORKFLOW_URL)
     (right / "submitted-payload.json").write_text("{}")
     with pytest.raises(ValueError, match="checksum"):
-        compose(saved, out, [right])
+        compose(saved, out, [right], submission_workflow=WORKFLOW_URL)
     assert not out.exists()
 
 

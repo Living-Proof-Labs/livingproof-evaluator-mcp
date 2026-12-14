@@ -25,7 +25,8 @@ substitute a different repository, workflow, issue, comment or account.
 
 ## Show what will be sent
 
-Show the exact destination, `run_id`, `run_sha256`, unique `request_id`,
+Show the exact destination and mode (`dry_run: false` for a real submission),
+`run_id`, `run_sha256`, unique `request_id`,
 `verdict`, `rationale`, and
 `assisting_client` (`chatgpt`, `claude`, `grok`, or `antigravity`).
 For `run_sha256`, hash the exact bytes of the original run manifest
@@ -44,6 +45,11 @@ Offer **Approve and send this draft** or **Improve the draft**, using buttons
 where supported. Opening a chat, connecting GitHub, or discussing a verdict
 does not authorize a submission. Dispatch once, only after the human
 approves exactly what was shown. If it changes, show it and ask again.
+
+If the human asks only to validate the submission, use the same workflow
+with `dry_run: true` after approval. A successful dry run checks identity
+and payload shape, but does not record or attach a review. Switching to a
+real submission requires fresh approval.
 
 A queued run is not a receipt. Confirm workflow success and verify the
 `submitted-payload-<workflow run ID>` artifact against the approved inputs.

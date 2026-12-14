@@ -1,7 +1,10 @@
 # Living Proof MCP evaluator
 
-**Design proposal. Evaluation is not implemented.** The CLI scaffold reports its status without contacting a provider. This manual describes the planned design, not a working integration.
+Review a saved run with an AI assistant and submit the human's evaluation.
+The original trial and verdict stay unchanged.
 
-- [Proposed design and sequence diagrams](../README.md)
+- [Human review submission](human-review-submission.md)
+- [Validate a submission without recording it](review-dry-run.md)
+- [Design and sequence diagrams](../README.md)
 - [Contribute](contribute.md)
 - [Living Proof Labs documentation](https://docs.livingprooflabs.com/)

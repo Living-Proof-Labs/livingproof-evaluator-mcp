@@ -17,8 +17,9 @@ the report, prompt, workflow inputs, or repository variable.
 
 Set `--submission-workflow` on `compose-review-run` to the workflow's full
 GitHub URL. The attached guide directs assistants to that workflow. With no
-destination configured, the guide only offers a draft. The separate
-`practice-review.yml` receiver is not a fallback.
+destination configured, the guide only offers a draft. To validate a
+submission without recording it, use the same workflow with
+[`dry_run: true`](review-dry-run.md).
 
 The workflow records the submitted review and GitHub attribution in one
 receipt artifact. Select the receipt from the successful workflow run using

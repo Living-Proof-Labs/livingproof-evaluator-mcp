@@ -3,6 +3,11 @@ name: Receive a human evaluation
 on:
   workflow_dispatch:
     inputs:
+      dry_run:
+        description: "Validate reviewer and payload without saving or attaching a review"
+        required: false
+        type: boolean
+        default: false
       run_id:
         description: "Living Proof Results run ID"
         required: true
@@ -52,6 +57,7 @@ jobs:
           LIVINGPROOF_REVIEWER_IDS: ${{ vars.LIVINGPROOF_REVIEWER_IDS }}
         run: python3 src/livingproof_evaluator_mcp/submit_review.py
       - name: Retain the submitted payload
+        if: ${{ !inputs.dry_run }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: submitted-payload-${{ github.run_id }}

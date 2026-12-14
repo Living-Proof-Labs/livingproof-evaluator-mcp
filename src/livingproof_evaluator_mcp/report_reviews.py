@@ -15,10 +15,9 @@ from urllib.parse import urlsplit
 from livingproof_results import Run
 from livingproof_results.run import media_type_for, write_json_atomic
 
-from .practice_intake import CLIENTS, INTAKE, RECEIPT_FORMAT, REPOSITORY, REVIEWER, capture_payload
 from .results_advisory import _manifest_bytes, _unique_object
 from .review_bundle import decode_bundle
-from .submit_review import ACCOUNT, ID, WORKFLOW, validated_review
+from .submit_review import ACCOUNT, CLIENTS, ID, WORKFLOW, validated_review
 from .submit_review import FORMAT as SUBMISSION_FORMAT
 
 OFFER = "ai-agent"
@@ -76,42 +75,22 @@ def _read_receipt(folder: Path, run_id: str, source_digest: str, submission_work
     if not ID.fullmatch(str(meta.get("workflow_run_id"))):
         raise ValueError("Review receipt is missing a valid workflow run ID.")
     event = {"inputs": json.loads(raw, object_pairs_hook=_unique_object)}
-    if submission_workflow:
-        repository = urlsplit(submission_workflow).path.split("/actions/workflows/", 1)[0][1:]
-        if (
-            meta.get("format") != SUBMISSION_FORMAT
-            or str(meta.get("repository")).casefold() != repository.casefold()
-            or meta.get("workflow") != WORKFLOW
-            or not ACCOUNT.fullmatch(str(meta.get("actor") or ""))
-            or not ID.fullmatch(str(meta.get("actor_id")))
-        ):
-            raise ValueError("Review receipt is not from the configured submission workflow.")
-        payload = validated_review(event)
-        if payload["run_sha256"] != source_digest:
-            raise ValueError("Review receipt does not match the reviewed run.json bytes.")
-    else:
-        actor, actor_id = REVIEWER
-        if (
-            meta.get("format") != RECEIPT_FORMAT
-            or meta.get("repository") != REPOSITORY
-            or meta.get("workflow") != INTAKE
-            or meta.get("actor") != actor
-            or meta.get("actor_id") != actor_id
-        ):
-            raise ValueError("Review receipt is not from the practice workflow.")
-        payload = capture_payload(
-            {
-                "GITHUB_EVENT_NAME": "workflow_dispatch",
-                "GITHUB_REPOSITORY": REPOSITORY,
-                "GITHUB_RUN_ATTEMPT": "1",
-                "GITHUB_ACTOR": actor,
-                "GITHUB_ACTOR_ID": actor_id,
-                "GITHUB_TRIGGERING_ACTOR": actor,
-            },
-            event,
-        )
+    if not submission_workflow:
+        raise ValueError("Configure the report owner's submission workflow to attach a receipt.")
+    repository = urlsplit(submission_workflow).path.split("/actions/workflows/", 1)[0][1:]
+    if (
+        meta.get("format") != SUBMISSION_FORMAT
+        or str(meta.get("repository")).casefold() != repository.casefold()
+        or meta.get("workflow") != WORKFLOW
+        or not ACCOUNT.fullmatch(str(meta.get("actor") or ""))
+        or not ID.fullmatch(str(meta.get("actor_id")))
+    ):
+        raise ValueError("Review receipt is not from the configured submission workflow.")
+    payload = validated_review(event)
     if payload["run_id"] != run_id:
         raise ValueError("Review receipt belongs to another saved run.")
+    if payload["run_sha256"] != source_digest:
+        raise ValueError("Review receipt does not match the reviewed run.json bytes.")
     if "accepted_at" not in meta:
         raise ValueError("Acceptance timestamp is missing.")
     accepted_at = datetime.fromisoformat(str(meta["accepted_at"]))
