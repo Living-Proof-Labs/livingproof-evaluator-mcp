@@ -37,6 +37,7 @@ jobs:
     with:
       source-report: mcp-candidate-report-pass-${{ github.run_id }}-${{ github.run_attempt }}
       candidate-artifact: ${{ needs.verify.outputs.candidate-artifact }}
+      public-report-root: ${{ github.repository == 'Living-Proof-Labs/livingproof-evaluator-mcp' && 'https://docs.livingprooflabs.com/livingproof-evaluator-mcp/system-test' || '' }}
   release:
     needs: verify
     if: >-
