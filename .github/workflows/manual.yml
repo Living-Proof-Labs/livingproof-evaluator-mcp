@@ -2,7 +2,8 @@
 name: Repository manual
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    # closed only wakes the publisher so it drops this PR's preview; the job skips.
+    types: [opened, synchronize, reopened, ready_for_review, closed]
   merge_group:
     types: [checks_requested]
 permissions:
@@ -10,6 +11,7 @@ permissions:
   actions: read
 jobs:
   manual:
+    if: github.event.action != 'closed'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
