@@ -12,7 +12,7 @@ permissions:
   id-token: write
 jobs:
   publish:
-    uses: Living-Proof-Labs/living-proof-labs.github.io/.github/workflows/publish-pr-previews.yml@feat/pr-preview-publishing
+    uses: Living-Proof-Labs/living-proof-labs.github.io/.github/workflows/publish-pr-previews.yml@95279a88ddae23be61222bc9e78ee0119d384a27 # main
     with:
       preview-workflow: manual.yml
     secrets: inherit
