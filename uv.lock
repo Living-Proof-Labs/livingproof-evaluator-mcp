@@ -174,8 +174,8 @@ dev = [
     { name = "hatchling", specifier = ">=1.27" },
     { name = "jsonschema", specifier = ">=4.23.0" },
     { name = "livingproof", specifier = ">=4.8.7" },
-    { name = "livingproof-evaluator", specifier = "==4.3.12" },
-    { name = "livingproof-verifier", specifier = "==19.0.0" },
+    { name = "livingproof-evaluator", specifier = ">=4.3.12" },
+    { name = "livingproof-verifier", specifier = ">=19.0.0" },
     { name = "pytest", specifier = ">=8.4.2" },
     { name = "ruff", specifier = ">=0.14.2" },
 ]
