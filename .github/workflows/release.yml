@@ -30,12 +30,13 @@ jobs:
       artifact-prefix: mcp-candidate
   human-review-preview:
     name: MCP human evaluation preview (not required)
-    needs: system-test
+    needs: [verify, system-test]
     uses: ./.github/workflows/human-review-preview.yml
     permissions:
       contents: read
     with:
       source-report: mcp-candidate-report-pass-${{ github.run_id }}-${{ github.run_attempt }}
+      candidate-artifact: ${{ needs.verify.outputs.candidate-artifact }}
   release:
     needs: verify
     if: >-
@@ -145,7 +146,7 @@ jobs:
           source-sha: ${{ github.sha }}
           source-event: push-attempt
   build-manual:
-    needs: [release, publish]
+    needs: [release, publish, human-review-preview]
     if: >-
       !cancelled() && github.repository == 'Living-Proof-Labs/livingproof-evaluator-mcp' &&
       github.ref == 'refs/heads/main' && github.ref_protected &&
@@ -173,8 +174,21 @@ jobs:
           persist-credentials: false
       - name: Require the exact release source
         run: test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+      - name: Download the installed mock report from this release run
+        id: system-test-report
+        continue-on-error: true
+        if: >-
+          needs.human-review-preview.result == 'success' &&
+          needs.human-review-preview.outputs.installed-report-id != ''
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.human-review-preview.outputs.installed-report-id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/mcp-system-test
       - id: build
         uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/build-manual@bbfcca6a52dc90ec06253f831a5a8f9e91bfba40 # v1.2.3
+        env:
+          MCP_PREVIEW_REPORT: ${{ steps.system-test-report.outcome == 'success' && format('{0}/mcp-system-test', runner.temp) || '' }}
         with:
           mode: release
           version: ${{ needs.release.outputs.version }}

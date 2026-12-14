@@ -63,7 +63,7 @@ def build() -> None:
     commit = os.environ.get("SOURCE_COMMIT") or run("git", "rev-parse", "HEAD")
     dirty = bool(run("git", "status", "--porcelain"))
     version = os.environ.get("MANUAL_VERSION") or None
-    preview_dir = os.environ.get("MCP_PREVIEW_REPORT") if not version else None
+    preview_dir = os.environ.get("MCP_PREVIEW_REPORT")
     preview = Path(preview_dir) if preview_dir else None
     if preview is not None and not all(
         (preview / path).is_file()
@@ -145,7 +145,7 @@ def build() -> None:
             rendered += (
                 "\n## System-test report\n\n"
                 '<a href="system-test/index.html">Open the saved mock PASS run</a> '
-                "with the candidate evaluator installed. This preview cannot submit a review.\n"
+                "with the MCP evaluator installed. This mock report cannot submit a review.\n"
             )
         dest_file = source / destination
         dest_file.parent.mkdir(parents=True, exist_ok=True)
