@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; font-src 'self'; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Evaluate with an AI assistant</title>
+<link rel="stylesheet" href="view.css">
+</head>
+<body>
+<main id="view">
+  <h2>Evaluate with an AI assistant</h2>
+  <p>Review this run in a new chat. Starting a conversation does not submit an evaluation.</p>
+  <section id="launch" aria-label="AI assistants">
+    <div class="providers">
+      <a id="chatgpt" role="link" aria-disabled="true" target="_blank" rel="noopener noreferrer">Evaluate with ChatGPT</a>
+      <a id="claude" role="link" aria-disabled="true" target="_blank" rel="noopener noreferrer">Evaluate with Claude</a>
+      <a id="grok" role="link" aria-disabled="true" target="_blank" rel="noopener noreferrer">Evaluate with Grok</a>
+      <a id="antigravity" role="link" aria-disabled="true" target="_blank" rel="noopener noreferrer">Open Antigravity Remote</a>
+    </div>
+    <div id="antigravity-copy" hidden>
+      <label for="review-prompt">Review prompt for Antigravity</label>
+      <textarea id="review-prompt" rows="2" readonly></textarea>
+      <button id="copy-prompt" type="button">Copy review prompt</button>
+      <span id="copy-status" role="status"></span>
+    </div>
+  </section>
+  <p class="muted" id="provider-note">The Gemini web app is not supported for submitting evaluations.</p>
+  <p class="muted">The versioned review instructions are listed under Files.</p>
+  <p id="launch-unavailable" class="muted">No shareable URL has been configured for this run.</p>
+</main>
+<script src="view.js"></script>
+</body>
+</html>

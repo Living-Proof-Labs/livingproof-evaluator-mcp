@@ -11,7 +11,7 @@ from pathlib import Path, PurePosixPath
 
 import pytest
 
-from livingproof_evaluator_mcp import practice_intake, review_bundle
+from livingproof_evaluator_mcp import review_bundle, submit_review
 
 IMAGE = base64.b64decode(
     "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jf2sAAAAASUVORK5CYII="
@@ -78,7 +78,8 @@ def test_rejects_nonregular_entries():
 def test_receipt_keeps_exact_inputs_and_places_files_under_bundle(tmp_path):
     payload = {
         "run_id": "01a26a00-0000-7000-8000-000000000006",
-        "request_id": "rich-practice-01",
+        "run_sha256": "a" * 64,
+        "request_id": "rich-review-01",
         "verdict": "ADVISORY",
         "rationale": "The approved review is in the bundle.",
         "review_bundle": encoded_zip(RICH),
@@ -87,7 +88,11 @@ def test_receipt_keeps_exact_inputs_and_places_files_under_bundle(tmp_path):
     event.write_text(json.dumps({"inputs": payload}), encoding="utf-8")
     environment = os.environ | {
         "GITHUB_EVENT_NAME": "workflow_dispatch",
-        "GITHUB_REPOSITORY": practice_intake.REPOSITORY,
+        "GITHUB_REPOSITORY": "Example/robot-reports",
+        "GITHUB_REF": "refs/heads/main",
+        "GITHUB_WORKFLOW_REF": f"Example/robot-reports/{submit_review.WORKFLOW}@refs/heads/main",
+        "GITHUB_RUN_ID": "42",
+        "LIVINGPROOF_REVIEWER_IDS": "312949",
         "GITHUB_RUN_ATTEMPT": "1",
         "GITHUB_ACTOR": "aroller",
         "GITHUB_ACTOR_ID": "312949",
@@ -96,7 +101,7 @@ def test_receipt_keeps_exact_inputs_and_places_files_under_bundle(tmp_path):
         "GITHUB_EVENT_PATH": str(event),
     }
     result = subprocess.run(
-        [sys.executable, str(Path(practice_intake.__file__))],
+        [sys.executable, str(Path(submit_review.__file__))],
         env=environment,
         capture_output=True,
         check=True,
@@ -106,10 +111,10 @@ def test_receipt_keeps_exact_inputs_and_places_files_under_bundle(tmp_path):
     for path, body in RICH:
         assert (tmp_path / "review-bundle" / path).read_bytes() == body
     with pytest.raises(ValueError, match="already present"):
-        practice_intake.write_receipt(tmp_path, payload)
+        submit_review.write_receipt(tmp_path, payload)
 
 
 def test_invalid_bundle_does_not_leave_a_receipt(tmp_path):
     with pytest.raises(ValueError):
-        practice_intake.write_receipt(tmp_path, {"review_bundle": "invalid"})
+        submit_review.write_receipt(tmp_path, {"review_bundle": "invalid"})
     assert list(tmp_path.iterdir()) == []

@@ -49,11 +49,15 @@ def test_complete_manual_and_exact_source() -> None:
     assert (HTML / "assets/brand.css").read_bytes() == brand_path.read_bytes()
 
 
-def test_design_status_diagrams_and_standalone_link() -> None:
+def test_review_manual_and_agent_only_design() -> None:
     landing = (HTML / "index.html").read_text()
     overview = (HTML / "overview.html").read_text()
-    assert "Design proposal" in landing and 'href="overview.html"' in landing
-    assert "Evaluation is not implemented" in landing
+    assert 'href="overview.html"' in landing
+    assert 'href="docs/human-review-submission.html"' in landing
+    assert "saved run" in landing
+    review = (HTML / "docs/human-review-submission.html").read_text()
+    assert "submit-review.yml" in review and "dry_run: true" in review
+    assert "Agent-only evaluation design" in overview
     assert len(re.findall(r'<[^>]+class="[^"]*\bmermaid\b[^"]*"[^>]*>', overview)) == 2
     assert "Authorize the evaluator" in overview
     assert "Publish final judgment" in overview
@@ -81,3 +85,25 @@ def test_every_local_link_resolves() -> None:
             if not resolved.exists():
                 broken.append(f"{rel} -> {match[1]}")
     assert broken == []
+
+
+def test_installed_report_is_copied_only_into_the_pr_manual() -> None:
+    preview_dir = os.environ.get("MCP_PREVIEW_REPORT")
+    landing = (HTML / "index.html").read_text()
+    report = HTML / "system-test"
+    link = 'href="system-test/index.html"'
+    if not preview_dir or os.environ.get("MANUAL_VERSION"):
+        assert link not in landing
+        assert not report.exists()
+        return
+    assert link in landing
+
+    def digests(root: Path) -> dict[Path, str]:
+        return {
+            path.relative_to(root): hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in root.rglob("*")
+            if path.is_file()
+        }
+
+    expected = digests(Path(preview_dir))
+    assert expected and digests(report) == expected

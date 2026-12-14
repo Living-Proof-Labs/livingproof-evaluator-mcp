@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "livingproof-evaluator-mcp"
 dynamic = ["version"]
-description = "Living Proof CLI scaffold for a future asynchronous MCP evaluator."
+description = "Human-approved reviews of saved Living Proof runs."
 readme = "README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"
@@ -13,6 +13,9 @@ dependencies = ["click>=8.1", "livingproof-results>=2.6.0,<3"]
 
 [project.entry-points."livingproof.commands"]
 evaluator-mcp = "livingproof_evaluator_mcp.cli:evaluator_mcp"
+
+[project.entry-points."livingproof.evaluator_views"]
+ai-agent = "livingproof_evaluator_mcp"
 
 [dependency-groups]
 dev = [

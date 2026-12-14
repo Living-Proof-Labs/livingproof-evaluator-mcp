@@ -1,10 +1,19 @@
 # SPDX-License-Identifier: Apache-2.0
-name: Receive a review submission
+name: Receive a human evaluation
 on:
   workflow_dispatch:
     inputs:
+      dry_run:
+        description: "Validate reviewer and payload without saving or attaching a review"
+        required: false
+        type: boolean
+        default: false
       run_id:
         description: "Living Proof Results run ID"
+        required: true
+        type: string
+      run_sha256:
+        description: "SHA-256 of the saved run.json bytes shown to the reviewer"
         required: true
         type: string
       request_id:
@@ -23,6 +32,10 @@ on:
         description: "Reason for the verdict. Saved verbatim in a downloadable artifact."
         required: true
         type: string
+      assisting_client:
+        description: "Optional assisting client: chatgpt, claude, grok, or antigravity."
+        required: false
+        type: string
       review_bundle:
         description: "Optional base64 ZIP: one Markdown review and small image attachments (40 KiB ZIP)."
         required: false
@@ -39,14 +52,18 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - name: Capture the submitted payload
-        run: python3 src/livingproof_evaluator_mcp/practice_intake.py
+      - name: Accept an authorized review
+        env:
+          LIVINGPROOF_REVIEWER_IDS: ${{ vars.LIVINGPROOF_REVIEWER_IDS }}
+        run: python3 src/livingproof_evaluator_mcp/submit_review.py
       - name: Retain the submitted payload
+        if: ${{ !inputs.dry_run }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: submitted-payload-${{ github.run_id }}
           path: |
             ${{ runner.temp }}/submitted-payload.json
+            ${{ runner.temp }}/accepted-review.json
             ${{ runner.temp }}/review-bundle/
           if-no-files-found: error
           retention-days: 14

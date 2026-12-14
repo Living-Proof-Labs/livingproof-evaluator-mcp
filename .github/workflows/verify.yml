@@ -36,7 +36,7 @@ jobs:
           if-no-files-found: error
   release-candidate:
     if: github.event_name == 'pull_request' && github.base_ref == 'main'
-    uses: Living-Proof-Labs/release-action/.github/workflows/semantic-release-candidate.yml@d344c3ab5fd51db5529dde3e2f69bbc07a660320 # v1.5.0
+    uses: Living-Proof-Labs/release-action/.github/workflows/semantic-release-candidate.yml@23d1e0e5b80c0ecf01f842d31d3ec014431d038e # v1.5.1
   package-candidate:
     needs: release-candidate
     if: >-
@@ -88,12 +88,13 @@ jobs:
       artifact-prefix: mcp-candidate
   human-review-preview:
     name: MCP human evaluation preview (not required)
-    needs: system-test
+    needs: [system-test, package-candidate]
     uses: ./.github/workflows/human-review-preview.yml
     permissions:
       contents: read
     with:
       source-report: mcp-candidate-report-pass-${{ github.run_id }}-${{ github.run_attempt }}
+      candidate-artifact: ${{ needs.package-candidate.outputs.artifact-name }}
   verification-gate:
     name: Repository verification gate
     if: always()
