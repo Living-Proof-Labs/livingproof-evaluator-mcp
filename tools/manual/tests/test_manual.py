@@ -87,16 +87,17 @@ def test_every_local_link_resolves() -> None:
     assert broken == []
 
 
-def test_installed_report_is_copied_only_into_the_pr_manual() -> None:
+def test_installed_report_is_copied_when_supplied() -> None:
     preview_dir = os.environ.get("MCP_PREVIEW_REPORT")
     landing = (HTML / "index.html").read_text()
     report = HTML / "system-test"
     link = 'href="system-test/index.html"'
-    if not preview_dir or os.environ.get("MANUAL_VERSION"):
+    if not preview_dir:
         assert link not in landing
         assert not report.exists()
         return
     assert link in landing
+    assert "This mock report cannot submit a review." in landing
 
     def digests(root: Path) -> dict[Path, str]:
         return {
