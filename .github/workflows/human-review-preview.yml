@@ -7,16 +7,22 @@ on:
         required: true
         type: string
       candidate-artifact:
-        description: Exact PR candidate wheel artifact for a package-discovery preview
+        description: Exact candidate wheel artifact for a package-discovery preview
         required: false
         type: string
         default: ''
+    outputs:
+      installed-report-id:
+        description: Artifact ID of the mock report with the installed evaluator view
+        value: ${{ jobs.build.outputs.installed-report-id }}
 permissions:
   contents: read
 jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    outputs:
+      installed-report-id: ${{ steps.installed-view.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
