@@ -14,9 +14,11 @@ permissions:
   id-token: write
 jobs:
   publish:
-    # Merge-queue runs have no preview to publish.
-    if: github.event.workflow_run.event == 'pull_request'
-    uses: Living-Proof-Labs/living-proof-labs.github.io/.github/workflows/publish-pr-previews.yml@a2c3bd13ebf281adc5ecd332c7429dfb5f72e365 # fix/pr-preview-main-integrity
+    # Only same-repository pull-request runs: merge-queue runs have no preview, and a
+    # fork PR's run must not wake a deploy.
+    if: >-
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    uses: Living-Proof-Labs/living-proof-labs.github.io/.github/workflows/publish-pr-previews.yml@2de6abcf02da3fcc64421007cefb60985bff34c9 # fix/pr-preview-main-integrity
     with:
       preview-workflow: manual.yml
-    secrets: inherit
