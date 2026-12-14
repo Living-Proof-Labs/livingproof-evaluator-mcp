@@ -1,0 +1,11 @@
+name: probe c
+on:
+  pull_request_target:
+    types: [closed]
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+jobs:
+  publish:
+    uses: ./.github/workflows/local-idtoken.yml

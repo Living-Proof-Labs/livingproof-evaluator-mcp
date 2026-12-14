@@ -1,0 +1,12 @@
+name: probe b
+on:
+  pull_request_target:
+    types: [closed]
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+  actions: read
+jobs:
+  publish:
+    uses: Living-Proof-Labs/living-proof-labs.github.io/.github/workflows/publish-pr-previews.yml@94c4fdcb60eb7ef2b230a7a8d573004cb0a2e8e1

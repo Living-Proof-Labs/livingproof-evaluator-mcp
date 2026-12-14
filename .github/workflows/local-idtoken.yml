@@ -1,0 +1,11 @@
+name: local idtoken
+on:
+  workflow_call:
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  j:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo hi
