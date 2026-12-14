@@ -266,7 +266,7 @@ jobs:
           tar -xf "$NAME_READBACK/artifact.tar" -C "$RUNNER_TEMP/release-manual"
           test -f "$RUNNER_TEMP/release-manual/index.html"
       - name: Assemble the release manual with open PR previews
-        uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/publish-pr-previews@2de6abcf02da3fcc64421007cefb60985bff34c9 # fix/pr-preview-main-integrity
+        uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/publish-pr-previews@957eb07438901aeac4cdb861ba7da947f29f245c # v2.0.0
         with:
           main-dir: ${{ runner.temp }}/release-manual
           preview-workflow: manual.yml
