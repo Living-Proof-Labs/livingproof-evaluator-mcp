@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Publish manual PR previews
+on:
+  workflow_run:
+    workflows: [Repository manual]
+    types: [completed]
+  pull_request_target:
+    types: [closed]
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+jobs:
+  publish:
+    uses: Living-Proof-Labs/living-proof-labs.github.io/.github/workflows/publish-pr-previews.yml@feat/pr-preview-publishing
+    with:
+      preview-workflow: manual.yml
+    secrets: inherit
