@@ -9,9 +9,10 @@ from importlib.metadata import version
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from livingproof_evaluator_mcp.report_reviews import OFFER, compose
 from livingproof_reporter.assemble import assemble
 from livingproof_results import rebuild_index, run_ids, verify_run
+
+from livingproof_evaluator_mcp.report_reviews import OFFER, compose
 
 
 def write_run_page(output: Path, run_id: str, verdict: str) -> None:
