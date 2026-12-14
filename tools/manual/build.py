@@ -145,7 +145,7 @@ def build() -> None:
             rendered += (
                 "\n## System-test report\n\n"
                 '<a href="system-test/index.html">Open the saved mock PASS run</a> '
-                "with the MCP evaluator installed. This mock report cannot submit a review.\n"
+                "with the MCP evaluator installed. Open AI Agent to review the run.\n"
             )
         dest_file = source / destination
         dest_file.parent.mkdir(parents=True, exist_ok=True)

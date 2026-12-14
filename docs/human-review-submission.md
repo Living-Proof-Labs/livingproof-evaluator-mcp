@@ -39,5 +39,7 @@ The PR also uploads **MCP installed-view preview**: Reporter assembles a copy
 of the saved system-test run with the exact candidate wheel installed in the
 assembly environment. Extract the artifact and serve the directory, for example
 with `python -m http.server --bind 127.0.0.1 8000`. Open the report and select
-**AI Agent**. The preview has no submission destination. The published manual
-is not changed by this artifact.
+**AI Agent**. In a published PR or release report, the panel opens an agent
+chat with the run’s direct URL. An approved submission goes to the repository’s
+workflow on `main`; it does not change the recorded verdict. The downloaded
+artifact does not publish Pages.

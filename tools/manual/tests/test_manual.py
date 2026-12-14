@@ -97,7 +97,7 @@ def test_installed_report_is_copied_when_supplied() -> None:
         assert not report.exists()
         return
     assert link in landing
-    assert "This mock report cannot submit a review." in landing
+    assert "Open AI Agent to review the run." in landing
 
     def digests(root: Path) -> dict[Path, str]:
         return {

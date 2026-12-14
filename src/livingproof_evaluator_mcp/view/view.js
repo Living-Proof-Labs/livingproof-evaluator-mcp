@@ -15,6 +15,7 @@
   const unavailable = document.getElementById("launch-unavailable");
   let initialized = false;
   let pageUrl;
+  let offeredRunUrl;
 
   function setLaunch(sharedUrl) {
     for (const link of providers) {
@@ -39,8 +40,11 @@
     if (!run) return;
     const selected = new URLSearchParams(opened.hash.slice(1)).get("run");
     const root = report.pathname.replace(/(?:run|print)\/[0-9a-f-]{36}\/$/, "");
-    if (opened.pathname !== root + "run/" + run + "/" &&
-        !(selected === run && [root, root + "index.html"].includes(opened.pathname))) return;
+    const reportIndex = [root, root + "index.html"].includes(opened.pathname);
+    // Older Reporter versions mount the selected run's evaluator without setting
+    // a hash on single-run reports. The file response is scoped to that frame.
+    const matchingIndex = reportIndex && (!opened.hash || selected === run);
+    if (opened.pathname !== root + "run/" + run + "/" && !matchingIndex) return;
     const reviewUrl = report;
     const prompt = "Help me evaluate this robot run: " + reviewUrl.href;
     for (const [link, address] of [
@@ -116,6 +120,7 @@
     if (message.type === "init") {
       applyTheme(message.theme);
       pageUrl = message.page_url;
+      offeredRunUrl = undefined;
       setLaunch(null);
       const offer = message.files?.find(({ path }) => path === "evaluators/ai-agent/output/offer.json");
       if (offer) send("read", { id: 1, path: offer.path });
@@ -123,12 +128,14 @@
       sendHeight("rendered");
     } else if (message.type === "page" && initialized) {
       pageUrl = message.page_url;
-      setLaunch(null);
+      setLaunch(offeredRunUrl);
     } else if (message.type === "file" && message.ok && message.id === 1 &&
         message.path === "evaluators/ai-agent/output/offer.json") {
       try {
-        setLaunch(JSON.parse(message.text).run_url);
+        offeredRunUrl = JSON.parse(message.text).run_url;
+        setLaunch(offeredRunUrl);
       } catch {
+        offeredRunUrl = undefined;
         setLaunch(null);
       }
     } else if (message.type === "theme") {

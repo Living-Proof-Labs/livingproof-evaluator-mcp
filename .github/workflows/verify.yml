@@ -95,6 +95,7 @@ jobs:
     with:
       source-report: mcp-candidate-report-pass-${{ github.run_id }}-${{ github.run_attempt }}
       candidate-artifact: ${{ needs.package-candidate.outputs.artifact-name }}
+      public-report-root: ${{ github.event_name == 'pull_request' && github.repository == 'Living-Proof-Labs/livingproof-evaluator-mcp' && github.event.pull_request.head.repo.full_name == github.repository && format('https://docs.livingprooflabs.com/livingproof-evaluator-mcp/pr/{0}/system-test', github.event.pull_request.number) || '' }}
   verification-gate:
     name: Repository verification gate
     if: always()
