@@ -4,17 +4,50 @@
 import argparse
 import json
 from hashlib import sha256
+from html import escape
 from importlib.metadata import version
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from livingproof_evaluator_mcp.report_reviews import OFFER, compose
 from livingproof_reporter.assemble import assemble
 from livingproof_results import rebuild_index, run_ids, verify_run
 
-from livingproof_evaluator_mcp.report_reviews import OFFER, compose
+
+def write_run_page(output: Path, run_id: str, verdict: str) -> None:
+    """Give the review agent an addressable entry to the saved run and guide."""
+    page = output / "run" / run_id / "index.html"
+    page.parent.mkdir(parents=True)
+    folder = f"../../runs/{run_id}"
+    offer = f"{folder}/evaluators/ai-agent/output"
+    page.write_text(
+        f"""<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Living Proof run {escape(run_id)}</title>
+<main>
+<h1>Living Proof run {escape(run_id)}</h1>
+<p>Recorded verdict: <strong>{escape(verdict)}</strong></p>
+<ul>
+<li><a href="{offer}/review-instructions-v3.md">Review instructions</a></li>
+<li><a href="{offer}/source-run.json">Original run manifest</a></li>
+<li><a href="{folder}/run.json">Report run manifest and file inventory</a></li>
+<li><a href="../../index.html#run={run_id}">Open interactive report</a></li>
+</ul>
+</main>
+</html>
+""",
+        encoding="utf-8",
+    )
 
 
-def build(source: Path, output: Path) -> None:
+def build(
+    source: Path,
+    output: Path,
+    *,
+    public_report_root: str = "",
+    submission_workflow: str = "",
+) -> None:
     (run_id,) = run_ids(source)
     saved = source / "runs" / run_id
     original = verify_run(saved)
@@ -25,9 +58,21 @@ def build(source: Path, output: Path) -> None:
         raise ValueError("Use a new output directory outside the input report.")
     with TemporaryDirectory() as directory:
         stage = Path(directory)
-        compose(saved, stage / "runs" / run_id)
+        run_url = (
+            f"{public_report_root.rstrip('/')}/run/{run_id}/"
+            if public_report_root
+            else None
+        )
+        compose(
+            saved,
+            stage / "runs" / run_id,
+            public_run_url=run_url,
+            submission_workflow=submission_workflow or None,
+        )
         rebuild_index(stage)
         assemble(stage, output)
+    if public_report_root:
+        write_run_page(output, run_id, original.manifest["verdict"])
 
     rendered = verify_run(output / "runs" / run_id)
     if rendered.manifest["verdict"] != original.manifest["verdict"]:
@@ -37,7 +82,9 @@ def build(source: Path, output: Path) -> None:
             raise ValueError("The preview changed an original evidence file.")
     if (saved / "run.json").read_bytes() != manifest:
         raise ValueError("The preview changed the source run.")
-    views = json.loads((output / "evaluators" / "views.json").read_text(encoding="utf-8"))
+    views = json.loads(
+        (output / "evaluators" / "views.json").read_text(encoding="utf-8")
+    )
     installed = views["views"][OFFER]
     package = "livingproof-evaluator-mcp"
     if (
@@ -45,20 +92,31 @@ def build(source: Path, output: Path) -> None:
         or installed["version"] != version(package)
         or installed["entry"] != "evaluators/ai-agent/view/index.html"
     ):
-        raise ValueError("Reporter did not discover the view from the installed MCP wheel.")
+        raise ValueError(
+            "Reporter did not discover the view from the installed MCP wheel."
+        )
     for relative, digest in installed["files"].items():
         asset = output / "evaluators" / OFFER / "view" / relative
         if sha256(asset.read_bytes()).hexdigest() != digest:
             raise ValueError(f"Reporter view asset has the wrong digest: {relative}")
-    print(f"Reporter assembled {package} {installed['version']} for saved run {run_id}.")
+    print(
+        f"Reporter assembled {package} {installed['version']} for saved run {run_id}."
+    )
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--public-report-root", default="")
+    parser.add_argument("--submission-workflow", default="")
     args = parser.parse_args()
-    build(args.report, args.output)
+    build(
+        args.report,
+        args.output,
+        public_report_root=args.public_report_root,
+        submission_workflow=args.submission_workflow,
+    )
 
 
 if __name__ == "__main__":
