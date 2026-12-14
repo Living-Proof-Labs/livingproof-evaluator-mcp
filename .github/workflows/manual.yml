@@ -7,6 +7,7 @@ on:
     types: [checks_requested]
 permissions:
   contents: read
+  actions: read
 jobs:
   manual:
     runs-on: ubuntu-24.04
@@ -15,6 +16,47 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+      - name: Locate the installed report from this PR head
+        id: report
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$PR_HEAD" =~ ^[0-9a-f]{40}$ ]]
+          for _ in {1..30}; do
+            run=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/verify.yml/runs?event=pull_request&head_sha=$PR_HEAD&per_page=10" |
+              jq -c --arg repo "$GITHUB_REPOSITORY" '.workflow_runs | map(select(.head_repository.full_name == $repo)) | first // empty')
+            if [[ -n "$run" ]] && [[ "$(jq -r .status <<<"$run")" == completed ]]; then
+              if [[ "$(jq -r .conclusion <<<"$run")" == success ]]; then
+                id=$(jq -r .id <<<"$run")
+                attempt=$(jq -r .run_attempt <<<"$run")
+                artifact=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/artifacts?per_page=100" |
+                  jq -r --arg name "mcp-installed-view-preview-$id-$attempt" '.artifacts[] | select(.name == $name and .expired == false) | .id')
+                if [[ "$artifact" =~ ^[0-9]+$ ]]; then
+                  printf 'run-id=%s\nartifact-id=%s\n' "$id" "$artifact" >> "$GITHUB_OUTPUT"
+                  exit 0
+                fi
+              fi
+              break
+            fi
+            sleep 10
+          done
+          echo '::notice::No successful installed mock report for this exact PR head; publishing the manual only.'
+      - name: Download the exact installed mock report
+        id: preview-report
+        if: steps.report.outputs.artifact-id != ''
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          run-id: ${{ steps.report.outputs.run-id }}
+          artifact-ids: ${{ steps.report.outputs.artifact-id }}
+          merge-multiple: true
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/mcp-system-test
       - uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/build-manual@feat/pr-preview-publishing
+        env:
+          MCP_PREVIEW_REPORT: ${{ steps.preview-report.outcome == 'success' && format('{0}/mcp-system-test', runner.temp) || '' }}
         with:
           mode: preview

@@ -85,3 +85,25 @@ def test_every_local_link_resolves() -> None:
             if not resolved.exists():
                 broken.append(f"{rel} -> {match[1]}")
     assert broken == []
+
+
+def test_installed_report_is_copied_only_into_the_pr_manual() -> None:
+    preview_dir = os.environ.get("MCP_PREVIEW_REPORT")
+    landing = (HTML / "index.html").read_text()
+    report = HTML / "system-test"
+    link = 'href="system-test/index.html"'
+    if not preview_dir or os.environ.get("MANUAL_VERSION"):
+        assert link not in landing
+        assert not report.exists()
+        return
+    assert link in landing
+
+    def digests(root: Path) -> dict[Path, str]:
+        return {
+            path.relative_to(root): hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in root.rglob("*")
+            if path.is_file()
+        }
+
+    expected = digests(Path(preview_dir))
+    assert expected and digests(report) == expected

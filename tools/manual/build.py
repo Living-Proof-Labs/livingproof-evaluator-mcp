@@ -63,6 +63,18 @@ def build() -> None:
     commit = os.environ.get("SOURCE_COMMIT") or run("git", "rev-parse", "HEAD")
     dirty = bool(run("git", "status", "--porcelain"))
     version = os.environ.get("MANUAL_VERSION") or None
+    preview_dir = os.environ.get("MCP_PREVIEW_REPORT") if not version else None
+    preview = Path(preview_dir) if preview_dir else None
+    if preview is not None and not all(
+        (preview / path).is_file()
+        for path in ("index.html", "index.json", "evaluators/ai-agent/view/index.html")
+    ):
+        raise ValueError("Expected an assembled system-test report with the installed AI Agent view.")
+    if preview is not None and (
+        preview.is_symlink()
+        or any(item.is_symlink() or not (item.is_file() or item.is_dir()) for item in preview.rglob("*"))
+    ):
+        raise ValueError("The static system-test report must contain only files and directories.")
     edition = "release" if version else "development"
     docs_label = f"Docs: v{version}" if version else "Docs: development"
     source_ref = f"v{version}" if version else commit
@@ -124,6 +136,12 @@ def build() -> None:
             )
 
         rendered = re.sub(r"\]\(([^)\s]+)\)", rewrite, text)
+        if path == "docs/index.md" and preview is not None:
+            rendered += (
+                '\n## System-test report\n\n'
+                '<a href="system-test/index.html">Open the saved mock PASS run</a> '
+                'with the candidate evaluator installed. This preview cannot submit a review.\n'
+            )
         dest_file = source / destination
         dest_file.parent.mkdir(parents=True, exist_ok=True)
         dest_file.write_text(rendered)
@@ -172,6 +190,8 @@ def build() -> None:
     site_dir = OUT / "site"
     if site_dir.exists() and not html.exists():
         site_dir.rename(html)
+    if preview is not None:
+        shutil.copytree(preview, html / "system-test")
     (html / "build.json").write_text(json.dumps(record, indent=2) + "\n")
 
 
