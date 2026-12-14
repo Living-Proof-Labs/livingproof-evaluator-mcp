@@ -19,7 +19,7 @@ jobs:
     if: >-
       github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.head_repository.full_name == github.repository
-    uses: Living-Proof-Labs/living-proof-labs.github.io/.github/workflows/publish-pr-previews.yml@keel/preserve-published-manual-bundle
+    uses: Living-Proof-Labs/living-proof-labs.github.io/.github/workflows/publish-pr-previews.yml@acda39833d340edaecb564a704fdf7883b043924 # v2.1.0
     with:
       preview-workflow: manual.yml
       release-workflow: release.yml

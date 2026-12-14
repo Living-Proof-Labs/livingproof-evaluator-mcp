@@ -187,11 +187,12 @@ jobs:
           merge-multiple: true
           path: ${{ runner.temp }}/mcp-system-test
       - id: build
-        uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/build-manual@bbfcca6a52dc90ec06253f831a5a8f9e91bfba40 # v1.2.3
+        uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/build-manual@acda39833d340edaecb564a704fdf7883b043924 # v2.1.0
         env:
           MCP_PREVIEW_REPORT: ${{ steps.system-test-report.outcome == 'success' && format('{0}/mcp-system-test', runner.temp) || '' }}
         with:
           mode: release
+          release-retention-days: 30
           version: ${{ needs.release.outputs.version }}
           release-tag: ${{ needs.release.outputs.git-tag }}
           source-commit: ${{ needs.release.outputs.commit }}
