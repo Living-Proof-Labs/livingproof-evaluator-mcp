@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "livingproof-evaluator-mcp"
 dynamic = ["version"]
-description = "Living Proof CLI scaffold for a future asynchronous MCP evaluator."
+description = "Human-approved reviews of saved Living Proof runs."
 readme = "README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"

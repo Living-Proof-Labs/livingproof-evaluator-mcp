@@ -49,10 +49,16 @@ def capture_payload(context, event):
     ):
         raise ValueError("This workflow accepts only the designated GitHub reviewer.")
 
+    return validate_payload(event)
+
+
+def validate_payload(event, *, extra_fields=frozenset()):
+    """Validate shared review fields after the receiver verifies the caller."""
+    fields = FIELDS | extra_fields
     inputs = event.get("inputs") if isinstance(event, dict) else None
     if (
         not isinstance(inputs, dict)
-        or not FIELDS <= inputs.keys() <= FIELDS | {BUNDLE_FIELD, CLIENT_FIELD}
+        or not fields <= inputs.keys() <= fields | {BUNDLE_FIELD, CLIENT_FIELD}
         or any(not isinstance(value, str) for value in inputs.values())
     ):
         raise ValueError(
@@ -73,7 +79,7 @@ def capture_payload(context, event):
         raise ValueError("Provide a nonempty rationale of at most 2,000 characters.")
     if inputs.get(CLIENT_FIELD) not in (None, "", *CLIENTS):
         raise ValueError("Choose a supported assisting client or leave it blank.")
-    return {key: value for key, value in inputs.items() if key in FIELDS or value}
+    return {key: value for key, value in inputs.items() if key in fields or value}
 
 
 def write_receipt(folder, payload):

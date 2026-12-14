@@ -2,13 +2,16 @@
 
 [Read the published manual](https://docs.livingprooflabs.com/livingproof-evaluator-mcp/).
 
-**Status: design proposal.** This repository records the proposed proof of concept and provides an installable CLI scaffold. It does not ship an evaluator or hosted service.
+The MCP evaluator lets a human and an AI assistant review a saved Living Proof
+run without rerunning the trial or changing its original verdict. See
+[human review submissions](docs/human-review-submission.md) for the GitHub
+workflow, approval step, and receipt.
 
 A robot trial should not have to wait for an external evaluator. Publish the first judgment from the deterministic checks, then let an authorized evaluator add a second opinion on the same run. Start with one recorded run and one external evaluator. Roboto is a candidate, not a dependency.
 
-## Develop the scaffold
+## Develop the evaluator
 
-Open the shared devcontainer, then run `task verify` and `task package`. From its project environment, run `.venv/bin/livingproof evaluator-mcp --help` or `.venv/bin/livingproof evaluator-mcp status`. The scaffold does not contact a provider or evaluate a run.
+Open the shared devcontainer, then run `task verify` and `task package`. From its project environment, run `.venv/bin/livingproof evaluator-mcp --help` or `.venv/bin/livingproof evaluator-mcp status`. These commands do not contact a provider.
 
 Protected main publishes immutable GitHub release assets first. For releases made with the PyPI workflow enabled, the same wheel and source archive are verified and sent to PyPI through [Trusted Publishing](https://github.com/Living-Proof-Labs/livingproof-evaluator-mcp/issues/3) (`publish-pypi.yml`, environment `pypi`). Earlier GitHub releases are not replayed.
 
@@ -27,7 +30,11 @@ Verifier v11.6.0 also includes non-grading advisory results in its aggregate,
 so do not add this fixture as an evaluator in a judged run. Nothing contacts
 a provider or registers the fixture as a production evaluator.
 
-## Connect the systems
+## Agent-only evaluation design
+
+The remainder of this document describes the separate outbound agent-only flow.
+
+### Connect the systems
 
 These are two separately authorized connections. The evaluator can be Roboto or another service that implements the evaluation contract.
 

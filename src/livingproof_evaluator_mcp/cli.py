@@ -41,12 +41,22 @@ def status() -> None:
     "--public-run-url",
     help="Explicitly shareable HTTPS run or printable URL; omit to disable launch links.",
 )
-def compose_review_run(saved_run, output, receipt, public_run_url):
+@click.option(
+    "--submission-workflow",
+    help="GitHub URL for the report owner's submit-review.yml; omit for draft-only review.",
+)
+def compose_review_run(saved_run, output, receipt, public_run_url, submission_workflow):
     """Prepare an AI Agent offer and accepted reviews for Reporter."""
     from .report_reviews import compose
 
     try:
-        compose(saved_run, output, receipt, public_run_url=public_run_url)
+        compose(
+            saved_run,
+            output,
+            receipt,
+            public_run_url=public_run_url,
+            submission_workflow=submission_workflow,
+        )
     except (OSError, ValueError, KeyError) as exc:
         raise click.ClickException(str(exc)) from exc
     click.echo(f"Prepared a report copy at {output}. The saved run was not changed.")

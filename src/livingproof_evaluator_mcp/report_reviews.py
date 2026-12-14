@@ -18,10 +18,32 @@ from livingproof_results.run import media_type_for, write_json_atomic
 from .practice_intake import CLIENTS, INTAKE, RECEIPT_FORMAT, REPOSITORY, REVIEWER, capture_payload
 from .results_advisory import _manifest_bytes, _unique_object
 from .review_bundle import decode_bundle
+from .submit_review import ACCOUNT, ID, WORKFLOW, validated_review
+from .submit_review import FORMAT as SUBMISSION_FORMAT
 
 OFFER = "ai-agent"
 RESULT_FORMAT = "livingproof-evaluator-result/2.0.0"
-GUIDE = "review-instructions-v2.md"
+GUIDE = "review-instructions-v3.md"
+SUBMISSION_URL = re.compile(
+    r"https://github\.com/[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+"
+    r"/actions/workflows/submit-review\.yml"
+)
+
+
+def _review_guide(workflow_url):
+    if workflow_url is None:
+        destination = "This report does not specify a submission workflow. Prepare a draft only."
+    elif not SUBMISSION_URL.fullmatch(workflow_url):
+        raise ValueError("Specify an HTTPS GitHub URL for the report owner's submit-review.yml.")
+    else:
+        destination = f"Submit to [the report owner's review workflow]({workflow_url}) on `main`."
+    return (
+        files("livingproof_evaluator_mcp")
+        .joinpath(GUIDE)
+        .read_text(encoding="utf-8")
+        .replace("@@DESTINATION@@", destination)
+        .encode()
+    )
 
 
 def _public_url(url: str | None, run_id: str) -> str | None:
@@ -42,34 +64,52 @@ def _public_url(url: str | None, run_id: str) -> str | None:
     return url
 
 
-def _read_receipt(folder: Path, run_id: str):
-    # The caller selects an artifact from the authorized GitHub workflow. The
-    # digest binds its two files; it does not authenticate arbitrary local files.
-    meta = json.loads((folder / "accepted-review.json").read_bytes())
-    raw = (folder / "submitted-payload.json").read_bytes()
-    actor, actor_id = REVIEWER
-    if (
-        not isinstance(meta, dict)
-        or meta.get("format") != RECEIPT_FORMAT
-        or meta.get("repository") != REPOSITORY
-        or meta.get("workflow") != INTAKE
-        or meta.get("actor") != actor
-        or meta.get("actor_id") != actor_id
-        or not re.fullmatch(r"[1-9][0-9]*", str(meta.get("workflow_run_id")))
-        or meta.get("payload_sha256") != sha256(raw).hexdigest()
-    ):
-        raise ValueError("Review receipt provenance or payload checksum does not match.")
-    payload = capture_payload(
-        {
-            "GITHUB_EVENT_NAME": "workflow_dispatch",
-            "GITHUB_REPOSITORY": REPOSITORY,
-            "GITHUB_RUN_ATTEMPT": "1",
-            "GITHUB_ACTOR": actor,
-            "GITHUB_ACTOR_ID": actor_id,
-            "GITHUB_TRIGGERING_ACTOR": actor,
-        },
-        {"inputs": json.loads(raw)},
+def _read_receipt(folder: Path, run_id: str, source_digest: str, submission_workflow):
+    # Callers must select a verified GitHub artifact. Digests alone do not
+    # authenticate the source of a local receipt.
+    meta = json.loads(
+        (folder / "accepted-review.json").read_bytes(), object_pairs_hook=_unique_object
     )
+    raw = (folder / "submitted-payload.json").read_bytes()
+    if not isinstance(meta, dict) or meta.get("payload_sha256") != sha256(raw).hexdigest():
+        raise ValueError("Review receipt provenance or payload checksum does not match.")
+    if not ID.fullmatch(str(meta.get("workflow_run_id"))):
+        raise ValueError("Review receipt is missing a valid workflow run ID.")
+    event = {"inputs": json.loads(raw, object_pairs_hook=_unique_object)}
+    if submission_workflow:
+        repository = urlsplit(submission_workflow).path.split("/actions/workflows/", 1)[0][1:]
+        if (
+            meta.get("format") != SUBMISSION_FORMAT
+            or str(meta.get("repository")).casefold() != repository.casefold()
+            or meta.get("workflow") != WORKFLOW
+            or not ACCOUNT.fullmatch(str(meta.get("actor") or ""))
+            or not ID.fullmatch(str(meta.get("actor_id")))
+        ):
+            raise ValueError("Review receipt is not from the configured submission workflow.")
+        payload = validated_review(event)
+        if payload["run_sha256"] != source_digest:
+            raise ValueError("Review receipt does not match the reviewed run.json bytes.")
+    else:
+        actor, actor_id = REVIEWER
+        if (
+            meta.get("format") != RECEIPT_FORMAT
+            or meta.get("repository") != REPOSITORY
+            or meta.get("workflow") != INTAKE
+            or meta.get("actor") != actor
+            or meta.get("actor_id") != actor_id
+        ):
+            raise ValueError("Review receipt is not from the practice workflow.")
+        payload = capture_payload(
+            {
+                "GITHUB_EVENT_NAME": "workflow_dispatch",
+                "GITHUB_REPOSITORY": REPOSITORY,
+                "GITHUB_RUN_ATTEMPT": "1",
+                "GITHUB_ACTOR": actor,
+                "GITHUB_ACTOR_ID": actor_id,
+                "GITHUB_TRIGGERING_ACTOR": actor,
+            },
+            event,
+        )
     if payload["run_id"] != run_id:
         raise ValueError("Review receipt belongs to another saved run.")
     if "accepted_at" not in meta:
@@ -160,7 +200,9 @@ def _record(stage, manifest, evaluator_id, result, output, verdict="INCONCLUSIVE
     )
 
 
-def compose(run_folder: Path, output: Path, receipts=(), *, public_run_url=None):
+def compose(
+    run_folder: Path, output: Path, receipts=(), *, public_run_url=None, submission_workflow=None
+):
     """Write a separate verified Results run for Reporter; never change the source."""
     if (
         output.exists()
@@ -174,7 +216,10 @@ def compose(run_folder: Path, output: Path, receipts=(), *, public_run_url=None)
     source = Run(run_folder, json.loads(source_bytes, object_pairs_hook=_unique_object)).verify()
     source_digest = sha256(source_bytes).hexdigest()
     share_url = _public_url(public_run_url, source.id)
-    accepted = [_read_receipt(folder, source.id) for folder in receipts]
+    instructions = _review_guide(submission_workflow)
+    accepted = [
+        _read_receipt(folder, source.id, source_digest, submission_workflow) for folder in receipts
+    ]
     request_ids = [payload["request_id"] for _, payload, _ in accepted]
     if len(set(request_ids)) != len(request_ids):
         raise ValueError("Use exactly one accepted receipt per review request ID.")
@@ -191,7 +236,6 @@ def compose(run_folder: Path, output: Path, receipts=(), *, public_run_url=None)
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source.path(artifact), target)
 
-        instructions = files("livingproof_evaluator_mcp").joinpath(GUIDE).read_bytes()
         _record(
             stage,
             manifest,
