@@ -20,6 +20,11 @@ def write_run_page(output: Path, run_id: str, verdict: str) -> None:
     page.parent.mkdir(parents=True)
     folder = f"../../runs/{run_id}"
     offer = f"{folder}/evaluators/ai-agent/output"
+    files = output / "runs" / run_id / "evaluators" / "ai-agent" / "output"
+    manifest = escape((files / "source-run.json").read_text(encoding="utf-8"))
+    instructions = escape(
+        (files / "review-instructions-v3.md").read_text(encoding="utf-8")
+    )
     page.write_text(
         f"""<!doctype html>
 <html lang="en">
@@ -34,6 +39,10 @@ def write_run_page(output: Path, run_id: str, verdict: str) -> None:
 <li><a href="{folder}/run.json">Report run manifest and file inventory</a></li>
 <li><a href="../../index.html#run={run_id}">Open interactive report</a></li>
 </ul>
+<h2>Review instructions</h2>
+<pre>{instructions}</pre>
+<h2>Original run manifest</h2>
+<pre>{manifest}</pre>
 </main>
 </html>
 """,
