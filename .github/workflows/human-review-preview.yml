@@ -6,12 +6,23 @@ on:
       source-report:
         required: true
         type: string
+      candidate-artifact:
+        description: Exact candidate wheel artifact for a package-discovery preview
+        required: false
+        type: string
+        default: ''
+    outputs:
+      installed-report-id:
+        description: Artifact ID of the mock report with the installed evaluator view
+        value: ${{ jobs.build.outputs.installed-report-id }}
 permissions:
   contents: read
 jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    outputs:
+      installed-report-id: ${{ steps.installed-view.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -44,4 +55,52 @@ jobs:
           printf '%s\n' '### MCP human evaluation preview' \
             "[Download the preview]($PREVIEW_URL). Extract and open index.html." \
             'The advisory review is synthetic. The underlying PASS report is unchanged.' \
+            >> "$GITHUB_STEP_SUMMARY"
+      - name: Download the tested candidate wheel
+        if: inputs.candidate-artifact != ''
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: ${{ inputs.candidate-artifact }}
+          path: ${{ runner.temp }}/mcp-wheel
+      - name: Assemble using the installed evaluator package
+        if: inputs.candidate-artifact != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          (
+            cd "$RUNNER_TEMP/mcp-wheel"
+            sha256sum --check --strict SHA256SUMS
+          )
+          wheels=("$RUNNER_TEMP"/mcp-wheel/livingproof_evaluator_mcp-*.whl)
+          test "${#wheels[@]}" -eq 1
+          awk -v name="${wheels[0]##*/}" '$2 == name { n++ } END { exit (n != 1) }' "$RUNNER_TEMP/mcp-wheel/SHA256SUMS"
+          uv venv --python 3.12 "$RUNNER_TEMP/mcp-preview-venv"
+          preview_python="$RUNNER_TEMP/mcp-preview-venv/bin/python"
+          results_version=$(.venv/bin/python -c 'from importlib.metadata import version; print(version("livingproof-results"))')
+          # Reporter 3.38 supports package views and the current Results v2 preview.
+          uv pip install --python "$preview_python" 'livingproof-reporter==3.38.0' \
+            "livingproof-results==$results_version" "${wheels[0]}"
+          "$preview_python" tools/installed-view-preview.py \
+            --report "$RUNNER_TEMP/mcp-original-report" \
+            --output "$RUNNER_TEMP/mcp-installed-view"
+      - name: Upload the installed evaluator report
+        if: inputs.candidate-artifact != ''
+        id: installed-view
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mcp-installed-view-preview-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/mcp-installed-view
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 14
+      - name: Link the installed-view preview
+        if: inputs.candidate-artifact != ''
+        env:
+          PREVIEW_URL: ${{ steps.installed-view.outputs.artifact-url }}
+        run: |
+          printf '%s\n' '### Installed MCP evaluator view' \
+            "[Download the package-discovery preview]($PREVIEW_URL)." \
+            'Extract and serve the folder locally; open AI Agent on the saved PASS run.' \
+            'This preview has no submission destination and does not deploy Pages.' \
             >> "$GITHUB_STEP_SUMMARY"

@@ -30,12 +30,13 @@ jobs:
       artifact-prefix: mcp-candidate
   human-review-preview:
     name: MCP human evaluation preview (not required)
-    needs: system-test
+    needs: [verify, system-test]
     uses: ./.github/workflows/human-review-preview.yml
     permissions:
       contents: read
     with:
       source-report: mcp-candidate-report-pass-${{ github.run_id }}-${{ github.run_attempt }}
+      candidate-artifact: ${{ needs.verify.outputs.candidate-artifact }}
   release:
     needs: verify
     if: >-
@@ -145,7 +146,7 @@ jobs:
           source-sha: ${{ github.sha }}
           source-event: push-attempt
   build-manual:
-    needs: [release, publish]
+    needs: [release, publish, human-review-preview]
     if: >-
       !cancelled() && github.repository == 'Living-Proof-Labs/livingproof-evaluator-mcp' &&
       github.ref == 'refs/heads/main' && github.ref_protected &&
@@ -173,8 +174,21 @@ jobs:
           persist-credentials: false
       - name: Require the exact release source
         run: test "$(git rev-parse HEAD)" = "$SOURCE_COMMIT"
+      - name: Download the installed mock report from this release run
+        id: system-test-report
+        continue-on-error: true
+        if: >-
+          needs.human-review-preview.result == 'success' &&
+          needs.human-review-preview.outputs.installed-report-id != ''
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.human-review-preview.outputs.installed-report-id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/mcp-system-test
       - id: build
         uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/build-manual@bbfcca6a52dc90ec06253f831a5a8f9e91bfba40 # v1.2.3
+        env:
+          MCP_PREVIEW_REPORT: ${{ steps.system-test-report.outcome == 'success' && format('{0}/mcp-system-test', runner.temp) || '' }}
         with:
           mode: release
           version: ${{ needs.release.outputs.version }}
@@ -193,6 +207,7 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: read
+      actions: read
       pages: write
       id-token: write
     environment:
@@ -254,6 +269,21 @@ jobs:
             digest=$(sha256sum "$path/artifact.tar")
             test "${digest%% *}" = "$EXPECTED_TAR"
           done
+      # The site is always this release plus the open PR previews, assembled inside
+      # the repository-manual-pages lock, so a release deploy keeps current previews.
+      - name: Extract the verified release manual
+        env:
+          NAME_READBACK: ${{ steps.pages-name-first.outcome == 'success' && steps.pages-name-first.outputs.download-path || steps.pages-name-retry.outputs.download-path }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/release-manual"
+          tar -xf "$NAME_READBACK/artifact.tar" -C "$RUNNER_TEMP/release-manual"
+          test -f "$RUNNER_TEMP/release-manual/index.html"
+      - name: Assemble the release manual with open PR previews
+        uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/publish-pr-previews@957eb07438901aeac4cdb861ba7da947f29f245c # v2.0.0
+        with:
+          main-dir: ${{ runner.temp }}/release-manual
+          preview-workflow: manual.yml
       - name: Check deployment freshness
         id: freshness
         env:
@@ -276,5 +306,3 @@ jobs:
         if: steps.freshness.outputs.current == 'true'
         id: deployment
         uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5
-        with:
-          artifact_name: ${{ needs.build-manual.outputs.artifact-name }}

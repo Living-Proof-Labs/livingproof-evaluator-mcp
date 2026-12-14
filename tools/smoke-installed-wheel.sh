@@ -22,7 +22,7 @@ uv sync --locked --no-install-project --no-python-downloads
 cd "$scratch"
 unset PYTHONPATH
 "$scratch/venv/bin/livingproof" evaluator-mcp --help
-"$scratch/venv/bin/livingproof" evaluator-mcp status | grep -F 'scaffold only'
+"$scratch/venv/bin/livingproof" evaluator-mcp status | grep -F 'offline report composition'
 # Exercise the Results and descriptor fixtures outside the checkout against the installed wheel.
 "$scratch/venv/bin/python" -I - <<'PY'
 import sys

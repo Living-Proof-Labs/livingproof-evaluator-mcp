@@ -2,13 +2,16 @@
 
 [Read the published manual](https://docs.livingprooflabs.com/livingproof-evaluator-mcp/).
 
-**Status: design proposal.** This repository records the proposed proof of concept and provides an installable CLI scaffold. It does not ship an evaluator or hosted service.
+The MCP evaluator lets a human and an AI assistant review a saved Living Proof
+run without rerunning the trial or changing its original verdict. See
+[human review submissions](docs/human-review-submission.md) for the GitHub
+workflow, approval step, and receipt.
 
 A robot trial should not have to wait for an external evaluator. Publish the first judgment from the deterministic checks, then let an authorized evaluator add a second opinion on the same run. Start with one recorded run and one external evaluator. Roboto is a candidate, not a dependency.
 
-## Develop the scaffold
+## Develop the evaluator
 
-Open the shared devcontainer, then run `task verify` and `task package`. From its project environment, run `.venv/bin/livingproof evaluator-mcp --help` or `.venv/bin/livingproof evaluator-mcp status`. The scaffold does not contact a provider or evaluate a run.
+Open the shared devcontainer, then run `task verify` and `task package`. From its project environment, run `.venv/bin/livingproof evaluator-mcp --help` or `.venv/bin/livingproof evaluator-mcp status`. These commands do not contact a provider.
 
 Protected main publishes immutable GitHub release assets first. For releases made with the PyPI workflow enabled, the same wheel and source archive are verified and sent to PyPI through [Trusted Publishing](https://github.com/Living-Proof-Labs/livingproof-evaluator-mcp/issues/3) (`publish-pypi.yml`, environment `pypi`). Earlier GitHub releases are not replayed.
 
@@ -27,7 +30,11 @@ Verifier v11.6.0 also includes non-grading advisory results in its aggregate,
 so do not add this fixture as an evaluator in a judged run. Nothing contacts
 a provider or registers the fixture as a production evaluator.
 
-## Connect the systems
+## Agent-only evaluation design
+
+The remainder of this document describes the separate outbound agent-only flow.
+
+### Connect the systems
 
 These are two separately authorized connections. The evaluator can be Roboto or another service that implements the evaluation contract.
 
@@ -111,3 +118,37 @@ The proposed return path is [GitHub MCP's Actions tools](https://github.com/gith
 - Keep scoring changes, general provider onboarding, and a managed service out of scope.
 
 Background: [Living Proof evaluator proposal #10](https://github.com/Living-Proof-Labs/livingproof-evaluator/issues/10) · [Verifier](https://github.com/Living-Proof-Labs/livingproof-verifier) · [Results](https://github.com/Living-Proof-Labs/livingproof-results) · [Reporter](https://github.com/Living-Proof-Labs/livingproof-reporter)
+
+## Add human-assisted evaluation to a saved report
+
+With evaluator-mcp and a Reporter version that supports evaluator views
+installed in the same environment, prepare a new report input from an existing
+Results run:
+
+```sh
+livingproof evaluator-mcp compose-review-run \
+  --run saved-results/runs/"$RUN_ID" \
+  --output report-results/runs/"$RUN_ID" \
+  --public-run-url "https://reports.example/site/print/$RUN_ID/"
+```
+
+Rebuild the index in `report-results` with Living Proof Results and pass that
+directory to Reporter. Use a URL that the viewer is intentionally allowed to
+share. Omit the option for a private or offline report. The installed evaluator
+supplies the **AI Agent** offer and the versioned Markdown guide; opening the
+offer leaves no pending request.
+
+After a review has been accepted, add `--receipt PATH` for each extracted
+artifact from a verified run of the designated intake workflow. Select the
+artifact by the authorized workflow run, not by a name supplied in a chat.
+Composition checks the receipt's recorded actor and digest; it is not a
+signature verifier and cannot make an arbitrary local file trusted. Older
+receipts without `accepted-review.json` are not imported. The workflow verifies
+the GitHub caller separately from the optional, self-reported
+`assisting_client`.
+
+Each accepted request becomes its own non-grading result, for example
+**aroller + ChatGPT** and **aroller + Claude**. The exact rationale, Markdown,
+and image bytes stay in linked evaluator files. The original saved Results
+and verdict do not change. Automatic publication and inline rendering of
+the submitted Markdown and images are not part of this first pass.
