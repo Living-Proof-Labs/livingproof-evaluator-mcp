@@ -1,18 +1,22 @@
 # SPDX-License-Identifier: Apache-2.0
 name: Publish manual PR previews
+# Publishes the latest release's manual plus open same-repository PR previews.
+# Pull-request runs never build or replace main's content. A closed PR reaches this
+# workflow through the Repository manual workflow's closed run (which skips).
 on:
   workflow_run:
     workflows: [Repository manual]
     types: [completed]
-  pull_request_target:
-    types: [closed]
 permissions:
   contents: read
+  actions: read
   pages: write
   id-token: write
 jobs:
   publish:
-    uses: Living-Proof-Labs/living-proof-labs.github.io/.github/workflows/publish-pr-previews.yml@94c4fdcb60eb7ef2b230a7a8d573004cb0a2e8e1 # v1.3.0
+    # Merge-queue runs have no preview to publish.
+    if: github.event.workflow_run.event == 'pull_request'
+    uses: Living-Proof-Labs/living-proof-labs.github.io/.github/workflows/publish-pr-previews.yml@a2c3bd13ebf281adc5ecd332c7429dfb5f72e365 # fix/pr-preview-main-integrity
     with:
       preview-workflow: manual.yml
     secrets: inherit
