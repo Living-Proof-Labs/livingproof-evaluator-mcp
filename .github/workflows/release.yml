@@ -19,7 +19,7 @@ jobs:
     if: >-
       !cancelled() && needs.verify.result == 'success' &&
       github.event_name == 'push' && github.ref == 'refs/heads/main'
-    uses: Living-Proof-Labs/livingproof/.github/workflows/system-test.yml@f5ddac0d002bef86f94f83893fa8473b0c2eb775 # v5.0.0
+    uses: Living-Proof-Labs/livingproof/.github/workflows/system-test.yml@95f73586a5606c280006e163b754b3ad12013278 # v16.1.2
     permissions:
       contents: read
       actions: read
@@ -44,7 +44,7 @@ jobs:
       vars.RELEASES_ENABLED != 'false' && needs.verify.result == 'success'
     permissions:
       contents: write
-    uses: Living-Proof-Labs/release-action/.github/workflows/semantic-release.yml@d344c3ab5fd51db5529dde3e2f69bbc07a660320 # v1.5.0
+    uses: Living-Proof-Labs/release-action/.github/workflows/semantic-release.yml@23d1e0e5b80c0ecf01f842d31d3ec014431d038e # v1.5.1
     with:
       draft-release: true
   package:
@@ -108,7 +108,7 @@ jobs:
         working-directory: dist
         run: sha256sum --strict -c SHA256SUMS
       - name: Attach assets and publish the draft
-        uses: Living-Proof-Labs/release-action/.github/actions/publish-draft-release@d344c3ab5fd51db5529dde3e2f69bbc07a660320 # v1.5.0
+        uses: Living-Proof-Labs/release-action/.github/actions/publish-draft-release@23d1e0e5b80c0ecf01f842d31d3ec014431d038e # v1.5.1
         with:
           asset-policy: strict
           tag: ${{ needs.release.outputs.git-tag }}
