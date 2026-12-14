@@ -192,6 +192,20 @@ def test_guide_uses_only_the_workflow_configured_by_report_owner(saved, tmp_path
     assert "personal test plugin" not in guide
     assert "run_sha256" in guide and "source-run.json" in guide
     assert "Approve and send this draft" in guide
+    for requirement in (
+        "Borrowed",
+        "MCAP",
+        "auth_callback",
+        "api.githubcopilot.com/mcp/x/actions",
+        "actions_run_trigger",
+        "What will be sent",
+        "Improve the draft",
+        "dry_run",
+        "unique receipt",
+    ):
+        assert requirement in guide
+    assert "449249770" not in guide
+    assert "01a26a00-0000-7000-8000-000000000007" not in guide
     draft = tmp_path / "draft-only"
     compose(saved, draft)
     guide = (draft / "evaluators/ai-agent/output/review-instructions-v3.md").read_text()
