@@ -99,8 +99,9 @@ this chat: some connectors expose issue and PR writes but no Actions tools.
 Use `actions_list` (or the namespaced equivalent) with `method: list_workflows`
 to confirm that `.github/workflows/submit-review.yml` is active in the authorized
 repository. Check for `actions_run_trigger` too. Listing proves read access,
-not dispatch permission. The connected GitHub identity must be a configured
-reviewer and have permission to dispatch the workflow.
+not dispatch permission. The reviewer’s connected GitHub account must have permission to dispatch
+the workflow. Do not add identity fields to the review payload; GitHub supplies
+caller metadata.
 
 If the identity, destination or dispatch access is not verified, say
 **Draft only. Nothing sent.** Do not substitute an issue, PR, file write,

@@ -233,7 +233,6 @@ def test_real_receipt_binds_review_to_workflow_and_manifest(saved, tmp_path):
         "GITHUB_ACTOR": "reviewer",
         "GITHUB_TRIGGERING_ACTOR": "reviewer",
         "GITHUB_ACTOR_ID": "123",
-        "LIVINGPROOF_REVIEWER_IDS": "123 456",
     }
     review = {
         "run_id": verify_run(saved).id,
@@ -247,8 +246,7 @@ def test_real_receipt_binds_review_to_workflow_and_manifest(saved, tmp_path):
     receipts.mkdir()
 
     for overrides in (
-        {"LIVINGPROOF_REVIEWER_IDS": ""},
-        {"GITHUB_ACTOR_ID": "789"},
+        {"GITHUB_ACTOR_ID": "not-a-github-id"},
         {"GITHUB_TRIGGERING_ACTOR": "other"},
         {"GITHUB_RUN_ATTEMPT": "2"},
         {"GITHUB_REF": "refs/heads/preview"},

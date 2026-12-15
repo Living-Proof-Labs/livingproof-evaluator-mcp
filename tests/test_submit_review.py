@@ -19,7 +19,6 @@ def context():
         "GITHUB_RUN_ATTEMPT": "1",
         "GITHUB_RUN_ID": "27",
         "GITHUB_WORKFLOW_REF": f"Living-Proof-Labs/livingproof-evaluator-mcp/{submit_review.WORKFLOW}@refs/heads/main",
-        "LIVINGPROOF_REVIEWER_IDS": "312949",
         "GITHUB_ACTOR": "aroller",
         "GITHUB_ACTOR_ID": "312949",
         "GITHUB_TRIGGERING_ACTOR": "aroller",
@@ -51,7 +50,7 @@ def test_retains_valid_payload_without_resolving_run(payload, verdict):
     ("key", "value"),
     [
         ("GITHUB_ACTOR", "someone-else"),
-        ("GITHUB_ACTOR_ID", "999"),
+        ("GITHUB_ACTOR_ID", ""),
         ("GITHUB_TRIGGERING_ACTOR", "someone-else"),
         ("GITHUB_RUN_ATTEMPT", "2"),
         ("GITHUB_REPOSITORY", "another/repo"),
@@ -68,6 +67,7 @@ def test_refuse_untrusted_provenance(context, payload, key, value, tmp_path):
     "changes",
     [
         {"extra": "not a declared input"},
+        {"actor": "another-reviewer", "actor_id": "12345"},
         {"run_id": "not-a-run-id"},
         {"run_id": "01b789ab-cdef-4123-b456-0123456789ab"},
         {"run_id": "01B789AB-CDEF-7123-B456-0123456789AB"},
@@ -96,7 +96,7 @@ def test_runner_writes_only_the_exact_receipt(context, payload, tmp_path):
     command = [sys.executable, str(Path(submit_review.__file__))]
     target = tmp_path / "submitted-payload.json"
     rejected = subprocess.run(
-        command, env=env | {"GITHUB_ACTOR_ID": "999"}, capture_output=True, check=False
+        command, env=env | {"GITHUB_ACTOR_ID": ""}, capture_output=True, check=False
     )
     assert rejected.returncode != 0
     assert not target.exists()
@@ -106,6 +106,15 @@ def test_runner_writes_only_the_exact_receipt(context, payload, tmp_path):
     assert b"First finding" not in result.stdout + result.stderr
     assert subprocess.run(command, env=env, capture_output=True, check=False).returncode != 0
     assert target.read_bytes() == original
+
+
+def test_receiver_accepts_another_authenticated_github_user(context, payload, tmp_path):
+    authenticated = context | {
+        "GITHUB_ACTOR": "another-reviewer",
+        "GITHUB_ACTOR_ID": "12345",
+        "GITHUB_TRIGGERING_ACTOR": "another-reviewer",
+    }
+    assert submit_review.receive(authenticated, {"inputs": payload}, tmp_path)
 
 
 def test_omitted_or_blank_bundle_keeps_payload(payload):
