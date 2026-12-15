@@ -7,7 +7,6 @@ import os
 import re
 import shutil
 import subprocess
-from functools import cache
 from hashlib import sha256
 from pathlib import Path
 from runpy import run_path
@@ -30,10 +29,12 @@ def gh(*args):
 class Store:
     def __init__(self, repo):
         self.repo = repo
+        self.runs = {}
 
-    @cache
     def trusted(self, run_id, workflow):
-        run = json.loads(gh("api", f"repos/{self.repo}/actions/runs/{run_id}"))
+        if run_id not in self.runs:
+            self.runs[run_id] = json.loads(gh("api", f"repos/{self.repo}/actions/runs/{run_id}"))
+        run = self.runs[run_id]
         return (
             run["path"] == workflow
             and run["event"] == "workflow_dispatch"
