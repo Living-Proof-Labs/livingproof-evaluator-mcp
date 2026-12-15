@@ -144,7 +144,7 @@ def _result(evaluator_id, title, purpose, details, timestamp, source_digest, fac
     }
 
 
-def _record(stage, manifest, evaluator_id, result, output, verdict="INCONCLUSIVE"):
+def _record(stage, manifest, evaluator_id, result, output, verdict="INCONCLUSIVE", *, bundle=None):
     if any(entry["id"] == evaluator_id for entry in manifest["evaluators"]):
         raise ValueError("The saved run already has this evaluator ID.")
     prefix = f"evaluators/{evaluator_id}/"
@@ -169,6 +169,7 @@ def _record(stage, manifest, evaluator_id, result, output, verdict="INCONCLUSIVE
             "The approved evaluation and reviewer identity.",
         ),
     }
+    declared = []
     for relative, data in payloads.items():
         target = stage / relative
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -185,28 +186,36 @@ def _record(stage, manifest, evaluator_id, result, output, verdict="INCONCLUSIVE
                 name,
                 (Path(name).name, "File submitted with the approved human evaluation."),
             )
-        manifest["artifacts"].append(
-            {
-                "path": relative,
-                "role": "evaluator-result" if relative == result_path else "evaluator-output",
-                "producer": evaluator_id,
-                "title": title,
-                "description": description,
-                "size_bytes": len(data),
-                "sha256": sha256(data).hexdigest(),
-                "media_type": media_type_for(relative),
-            }
-        )
-    manifest["evaluators"].append(
-        {
-            "id": evaluator_id,
-            "version": result["evaluator"]["version"],
-            "title": result["descriptor"]["title"],
-            "verdict": verdict,
-            "grading": "none",
-            "result_format": RESULT_FORMAT,
+        file = {
+            "path": relative,
+            "role": "evaluator-result" if relative == result_path else "evaluator-output",
+            "title": title,
+            "description": description,
         }
-    )
+        if bundle is not None:
+            declared.append(file)
+        else:
+            manifest["artifacts"].append(
+                {
+                    **file,
+                    "producer": evaluator_id,
+                    "size_bytes": len(data),
+                    "sha256": sha256(data).hexdigest(),
+                    "media_type": media_type_for(relative),
+                }
+            )
+    evaluator = {
+        "id": evaluator_id,
+        "version": result["evaluator"]["version"],
+        "title": result["descriptor"]["title"],
+        "verdict": verdict,
+        "grading": "none",
+        "result_format": RESULT_FORMAT,
+    }
+    if bundle is not None:
+        bundle.append({"evaluator": evaluator, "files": declared})
+    else:
+        manifest["evaluators"].append(evaluator)
 
 
 def _snapshot_base(source, source_bytes, previous_run, revision):
@@ -297,12 +306,14 @@ def compose(
         stage = Path(tmp) / "run"
         stage.mkdir()
         manifest = json.loads(json.dumps(base.manifest))
-        if revision is not None:
-            manifest["revision"] = revision
-        for artifact in base.artifacts:
-            target = stage / artifact.path
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(base.path(artifact), target)
+        additions = [] if revision is not None else None
+        if additions is None:
+            # A display-only preview includes an offer but does not create a
+            # saved revision. Accepted review publication uses Verifier below.
+            for artifact in base.artifacts:
+                target = stage / artifact.path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(base.path(artifact), target)
 
         if previous_run is None:
             _record(
@@ -313,15 +324,19 @@ def compose(
                     OFFER,
                     "AI Agent",
                     "Evaluate this saved run with an AI assistant.",
-                    "Open the review instructions to discuss the evidence and decide whether to submit.",
+                    f"Required before submitting: read {GUIDE}, decode and inspect the MCAP "
+                    "directly when it is primary evidence, and show the exact review to the "
+                    "user for explicit approval.",
                     manifest["started_at"],
                     source_digest,
+                    (("Review guide", f"Open Files → {GUIDE} for evidence and approval steps."),),
                 ),
                 {
                     GUIDE: instructions,
                     "offer.json": json.dumps({"run_url": share_url}).encode(),
                     "source-run.json": source_bytes,
                 },
+                bundle=additions,
             )
         for meta, payload, accepted_at in accepted:
             actor = meta["actor"]
@@ -386,7 +401,15 @@ def compose(
                     **{"bundle/" + str(path): data for path, data in attachments.items()},
                 },
                 verdict=payload["verdict"] if payload["verdict"] != "ADVISORY" else "INCONCLUSIVE",
+                bundle=additions,
             )
+        if additions is not None:
+            from livingproof_verifier.update_evaluator import update_evaluators
+
+            bundle_index = stage / "bundle.json"
+            write_json_atomic(bundle_index, additions)
+            update_evaluators(base.folder, bundle_index, output)
+            return
         Run(stage, manifest).verify()
         write_json_atomic(stage / "run.json", manifest)
         stage.rename(output)

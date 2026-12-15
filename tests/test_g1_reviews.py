@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 import pytest
 
-from livingproof_evaluator_mcp.g1_reviews import (
+from livingproof_evaluator_mcp.review_publication import (
     ORIGINAL,
     RECEIVER,
     candidates,
@@ -50,3 +50,25 @@ def test_exact_replay_is_noop_but_conflicting_request_is_rejected():
     assert not is_replay(previous, "new", ({"rationale": "checked"}, "123"))
     with pytest.raises(ValueError, match="different review"):
         is_replay(previous, "once", ({"rationale": "changed"}, "123"))
+
+
+def test_template_settings_do_not_accept_the_hallway_workflow_or_site_prefix():
+    origin = ".github/workflows/verify-and-report.yml"
+    prefix = "template-review-site-"
+
+    class TemplateStore:
+        def trusted(self, run, workflow):
+            return {11: ORIGINAL, 12: origin, 15: RECEIVER}.get(run) == workflow
+
+    original = artifact(f"livingproof-results-{RUN}-r1", 12)
+    wrong = artifact(f"livingproof-results-{RUN}-r1", 11)
+    successor = artifact(f"livingproof-results-{RUN}-r2", 15)
+    site = artifact(f"{prefix}{RUN}-r2", 15)
+    old_site = artifact(f"g1-hallway-site-{RUN}-r2", 15)
+    assert candidates(
+        TemplateStore(),
+        RUN,
+        [original, wrong, successor, site, old_site],
+        original_workflow=origin,
+        site_prefix=prefix,
+    ) == [(1, original, None), (2, successor, site)]
