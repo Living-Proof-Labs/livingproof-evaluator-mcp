@@ -280,7 +280,7 @@ def test_real_receipt_binds_review_to_workflow_and_manifest(saved, tmp_path):
     assert result["descriptor"]["title"] == "reviewer + ChatGPT"
 
 
-def test_successor_rebuild_preserves_original_and_keeps_earlier_reviews(saved, tmp_path):
+def test_successor_preserves_prior_bytes_after_publisher_upgrade(saved, tmp_path, monkeypatch):
     original = _snapshot(saved)
     base_verdict = verify_run(saved).manifest["verdict"]
     first = tmp_path / "first"
@@ -291,7 +291,8 @@ def test_successor_rebuild_preserves_original_and_keeps_earlier_reviews(saved, t
     r3 = tmp_path / "r3"
     compose(saved, r2, [first], revision=2, submission_workflow=WORKFLOW_URL)
     prior = _snapshot(r2)
-    compose(saved, r3, [first, second], revision=3, submission_workflow=WORKFLOW_URL)
+    monkeypatch.setattr("livingproof_evaluator_mcp.report_reviews.version", lambda _: "99.0.0")
+    compose(saved, r3, [second], revision=3, previous_run=r2, submission_workflow=WORKFLOW_URL)
 
     successor = verify_run(r3)
     assert successor.manifest["revision"] == 3
@@ -301,6 +302,7 @@ def test_successor_rebuild_preserves_original_and_keeps_earlier_reviews(saved, t
         "aroller + Dot",
         "aroller + Claude",
     ]
+    assert successor.manifest["evaluators"][-1]["version"] == "99.0.0"
     assert _snapshot(saved) == original
     assert _snapshot(r2) == prior
     for path, content in prior.items():

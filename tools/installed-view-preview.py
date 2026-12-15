@@ -72,6 +72,7 @@ def build(
     allow_any_verdict: bool = False,
     receipts=(),
     revision: int | None = None,
+    previous_run: Path | None = None,
     results_output: Path | None = None,
 ) -> None:
     (run_id,) = run_ids(source)
@@ -90,6 +91,7 @@ def build(
             stage / "runs" / run_id,
             receipts,
             revision=revision,
+            previous_run=previous_run,
             public_run_url=run_url,
             submission_workflow=submission_workflow or None,
         )

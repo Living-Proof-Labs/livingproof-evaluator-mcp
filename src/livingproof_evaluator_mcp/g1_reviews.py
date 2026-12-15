@@ -152,9 +152,12 @@ def prepare(store, receipt, output, public_root):
     )
     current = select_latest_snapshot(run_id, (state for state, _, _ in verified))
     original = next(saved for state, saved, _ in verified if state == first)
+    previous_run = None
     receipts = output / "site" / "_receipts"
     if current.revision > 1:
-        site = next(site for state, _, site in verified if state == current)
+        previous_run, site = next(
+            (saved, site) for state, saved, site in verified if state == current
+        )
         folder = output / "downloads" / "previous-report"
         store.fetch(site, folder)
         if snapshot(folder / run_id / "runs" / run_id) != current:
@@ -183,7 +186,8 @@ def prepare(store, receipt, output, public_root):
         public_report_root=f"{public_root}/{run_id}",
         submission_workflow=f"https://github.com/{store.repo}/actions/workflows/submit-review.yml",
         allow_any_verdict=True,
-        receipts=sorted(receipts.iterdir()),
+        receipts=[copy],
+        previous_run=previous_run,
         revision=index,
         results_output=output / "results",
     )
