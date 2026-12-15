@@ -31,17 +31,11 @@ SUBMISSION_URL = re.compile(
 
 def _review_guide(workflow_url):
     if workflow_url is None:
-        destination = (
-            "This report does not specify a submission workflow. Prepare a draft only."
-        )
+        destination = "This report does not specify a submission workflow. Prepare a draft only."
     elif not SUBMISSION_URL.fullmatch(workflow_url):
-        raise ValueError(
-            "Specify an HTTPS GitHub URL for the report owner's submit-review.yml."
-        )
+        raise ValueError("Specify an HTTPS GitHub URL for the report owner's submit-review.yml.")
     else:
-        destination = (
-            f"Submit to [the report owner's review workflow]({workflow_url}) on `main`."
-        )
+        destination = f"Submit to [the report owner's review workflow]({workflow_url}) on `main`."
     return (
         files("livingproof_evaluator_mcp")
         .joinpath(GUIDE)
@@ -65,9 +59,7 @@ def _public_url(url: str | None, run_id: str) -> str | None:
         or any(c.isspace() or c == "\\" for c in url)
         or not parsed.path.endswith((f"/run/{run_id}/", f"/print/{run_id}/"))
     ):
-        raise ValueError(
-            "Use an explicitly shareable HTTPS run or printable URL for this run."
-        )
+        raise ValueError("Use an explicitly shareable HTTPS run or printable URL for this run.")
     return url
 
 
@@ -78,23 +70,14 @@ def _read_receipt(folder: Path, run_id: str, source_digest: str, submission_work
         (folder / "accepted-review.json").read_bytes(), object_pairs_hook=_unique_object
     )
     raw = (folder / "submitted-payload.json").read_bytes()
-    if (
-        not isinstance(meta, dict)
-        or meta.get("payload_sha256") != sha256(raw).hexdigest()
-    ):
-        raise ValueError(
-            "Review receipt provenance or payload checksum does not match."
-        )
+    if not isinstance(meta, dict) or meta.get("payload_sha256") != sha256(raw).hexdigest():
+        raise ValueError("Review receipt provenance or payload checksum does not match.")
     if not ID.fullmatch(str(meta.get("workflow_run_id"))):
         raise ValueError("Review receipt is missing a valid workflow run ID.")
     event = {"inputs": json.loads(raw, object_pairs_hook=_unique_object)}
     if not submission_workflow:
-        raise ValueError(
-            "Configure the report owner's submission workflow to attach a receipt."
-        )
-    repository = urlsplit(submission_workflow).path.split("/actions/workflows/", 1)[0][
-        1:
-    ]
+        raise ValueError("Configure the report owner's submission workflow to attach a receipt.")
+    repository = urlsplit(submission_workflow).path.split("/actions/workflows/", 1)[0][1:]
     if (
         meta.get("format") != SUBMISSION_FORMAT
         or str(meta.get("repository")).casefold() != repository.casefold()
@@ -102,9 +85,7 @@ def _read_receipt(folder: Path, run_id: str, source_digest: str, submission_work
         or not ACCOUNT.fullmatch(str(meta.get("actor") or ""))
         or not ID.fullmatch(str(meta.get("actor_id")))
     ):
-        raise ValueError(
-            "Review receipt is not from the configured submission workflow."
-        )
+        raise ValueError("Review receipt is not from the configured submission workflow.")
     payload = validated_review(event)
     if payload["run_id"] != run_id:
         raise ValueError("Review receipt belongs to another saved run.")
@@ -157,8 +138,7 @@ def _result(evaluator_id, title, purpose, details, timestamp, source_digest, fac
             "findings": [],
             "details_copy": details,
             "facts": [
-                {"state": "setting", "label": label, "detail": value}
-                for label, value in facts
+                {"state": "setting", "label": label, "detail": value} for label, value in facts
             ],
         },
     }
@@ -170,9 +150,7 @@ def _record(stage, manifest, evaluator_id, result, output, verdict="INCONCLUSIVE
     prefix = f"evaluators/{evaluator_id}/"
     result_path = prefix + "result.json"
     payloads = {result_path: (json.dumps(result, indent=2) + "\n").encode()}
-    payloads.update(
-        {prefix + "output/" + str(path): data for path, data in output.items()}
-    )
+    payloads.update({prefix + "output/" + str(path): data for path, data in output.items()})
     titles = {
         GUIDE: (
             "Review instructions",
@@ -210,9 +188,7 @@ def _record(stage, manifest, evaluator_id, result, output, verdict="INCONCLUSIVE
         manifest["artifacts"].append(
             {
                 "path": relative,
-                "role": "evaluator-result"
-                if relative == result_path
-                else "evaluator-output",
+                "role": "evaluator-result" if relative == result_path else "evaluator-output",
                 "producer": evaluator_id,
                 "title": title,
                 "description": description,
@@ -252,15 +228,12 @@ def compose(
     if run_folder.is_symlink():
         raise ValueError("Use the saved run folder directly, not a symbolic link.")
     source_bytes = _manifest_bytes(run_folder / "run.json")
-    source = Run(
-        run_folder, json.loads(source_bytes, object_pairs_hook=_unique_object)
-    ).verify()
+    source = Run(run_folder, json.loads(source_bytes, object_pairs_hook=_unique_object)).verify()
     source_digest = sha256(source_bytes).hexdigest()
     share_url = _public_url(public_run_url, source.id)
     instructions = _review_guide(submission_workflow)
     accepted = [
-        _read_receipt(folder, source.id, source_digest, submission_workflow)
-        for folder in receipts
+        _read_receipt(folder, source.id, source_digest, submission_workflow) for folder in receipts
     ]
     request_ids = [payload["request_id"] for _, payload, _ in accepted]
     if revision is not None and (
@@ -275,9 +248,7 @@ def compose(
     if len(set(request_ids)) != len(request_ids):
         raise ValueError("Use exactly one accepted receipt per review request ID.")
     if any(entry["id"] == OFFER for entry in source.manifest["evaluators"]):
-        raise ValueError(
-            "Use the original Results run, not a previously composed copy."
-        )
+        raise ValueError("Use the original Results run, not a previously composed copy.")
 
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output.parent) as tmp:
@@ -313,23 +284,17 @@ def compose(
             actor = meta["actor"]
             provider = CLIENTS.get(payload.get("assisting_client"), "Not recorded")
             title = (
-                f"{actor} + {provider}"
-                if provider != "Not recorded"
-                else f"{actor} · Human review"
+                f"{actor} + {provider}" if provider != "Not recorded" else f"{actor} · Human review"
             )
             token = sha256(payload["request_id"].encode()).hexdigest()
             evaluator_id = f"human-review-{token[:32]}"
             attachments = (
-                decode_bundle(payload["review_bundle"])
-                if payload.get("review_bundle")
-                else {}
+                decode_bundle(payload["review_bundle"]) if payload.get("review_bundle") else {}
             )
             details = payload["rationale"]
             # The shared descriptor is plain text. Retain the full unmodified
             # rationale separately even when its rendering requires normalization.
-            display = " ".join(
-                details.translate(str.maketrans({"<": "‹", ">": "›"})).split()
-            )
+            display = " ".join(details.translate(str.maketrans({"<": "‹", ">": "›"})).split())
             _record(
                 stage,
                 manifest,
@@ -352,9 +317,7 @@ def compose(
                         json.dumps(
                             {
                                 "review": {
-                                    k: v
-                                    for k, v in payload.items()
-                                    if k != "review_bundle"
+                                    k: v for k, v in payload.items() if k != "review_bundle"
                                 },
                                 "accepted_by": meta,
                                 "source_run_sha256": source_digest,
@@ -363,14 +326,9 @@ def compose(
                         )
                         + "\n"
                     ).encode(),
-                    **{
-                        "bundle/" + str(path): data
-                        for path, data in attachments.items()
-                    },
+                    **{"bundle/" + str(path): data for path, data in attachments.items()},
                 },
-                verdict=payload["verdict"]
-                if payload["verdict"] != "ADVISORY"
-                else "INCONCLUSIVE",
+                verdict=payload["verdict"] if payload["verdict"] != "ADVISORY" else "INCONCLUSIVE",
             )
         Run(stage, manifest).verify()
         write_json_atomic(stage / "run.json", manifest)

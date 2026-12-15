@@ -14,9 +14,7 @@ from livingproof_results import select_latest_snapshot
 
 from livingproof_evaluator_mcp.g1_reviews import Store, candidates, snapshot
 
-RUN_ID = re.compile(
-    r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
-)
+RUN_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 PREFIX = "g1-hallway-site-"
 HISTORY_LIMIT = 20
 
@@ -26,9 +24,7 @@ def gh(*args):
 
 
 def collect(repo, stage):
-    workflows = json.loads(
-        gh("api", f"repos/{repo}/actions/workflows", "--paginate", "--slurp")
-    )
+    workflows = json.loads(gh("api", f"repos/{repo}/actions/workflows", "--paginate", "--slurp"))
     workflow = next(
         (
             flow["id"]
@@ -165,9 +161,7 @@ def assemble(stage, output, *, renderer=None):
     comparison = ""
     if renderer is not None and selected:
         renderer(selected, output / "compare")
-        comparison = (
-            '<p><a href="compare/">Open Reporter history and comparison</a></p>'
-        )
+        comparison = '<p><a href="compare/">Open Reporter history and comparison</a></p>'
 
     items = "\n".join(
         f'<li><a href="{run_id}/">{escape(date)} · {escape(verdict)} · {run_id}</a></li>'

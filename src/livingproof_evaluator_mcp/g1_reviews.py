@@ -92,9 +92,7 @@ def snapshot(run_folder):
 
 def candidates(store, run_id, artifacts):
     pattern = re.compile(rf"{RESULTS}{re.escape(run_id)}-r([1-9][0-9]*)")
-    paired = {
-        (a["workflow_run"]["id"], a["name"]): a for a in artifacts if a["workflow_run"]
-    }
+    paired = {(a["workflow_run"]["id"], a["name"]): a for a in artifacts if a["workflow_run"]}
     found = []
     for artifact in artifacts:
         match = pattern.fullmatch(artifact["name"])
@@ -147,9 +145,7 @@ def prepare(store, receipt, output, public_root):
         saved = folder / "runs" / run_id
         state = snapshot(saved)
         if (state.run_id, state.revision) != (run_id, rank):
-            raise ValueError(
-                "Artifact name does not match its verified Results manifest."
-            )
+            raise ValueError("Artifact name does not match its verified Results manifest.")
         verified.append((state, saved, site))
     first = select_latest_snapshot(
         run_id, (state for state, _, _ in verified if state.revision == 1)
@@ -162,9 +158,7 @@ def prepare(store, receipt, output, public_root):
         folder = output / "downloads" / "previous-report"
         store.fetch(site, folder)
         if snapshot(folder / run_id / "runs" / run_id) != current:
-            raise ValueError(
-                "Published report does not match the accepted Results snapshot."
-            )
+            raise ValueError("Published report does not match the accepted Results snapshot.")
         prior = folder / "_receipts"
         if any(path.is_symlink() for path in prior.rglob("*")):
             raise ValueError("Unsafe review chain.")
