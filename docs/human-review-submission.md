@@ -10,10 +10,10 @@ the results. The original verdict and trial evidence do not change.
 
 The receiving workflow is `.github/workflows/submit-review.yml` on `main`.
 Install it in the report-owning repository with the matching MCP evaluator
-intake code. Set the repository Actions variable `LIVINGPROOF_REVIEWER_IDS`
-to the space-separated numeric GitHub IDs of authorized reviewers. An unset
-or invalid allowlist rejects submissions. No provider credentials belong in
-the report, prompt, workflow inputs, or repository variable.
+intake code. Reviewers use a GitHub account with permission to dispatch the
+workflow. The receiver trusts GitHub’s authenticated caller metadata, not
+identity supplied in the review payload. No provider credentials belong in
+the report, prompt, or workflow inputs.
 
 Set `--submission-workflow` on `compose-review-run` to the workflow's full
 GitHub URL. The attached guide directs assistants to that workflow. With no
