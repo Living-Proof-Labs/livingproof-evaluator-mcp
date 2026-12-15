@@ -15,16 +15,5 @@
     "pep621",
     "devcontainer"
   ],
-  "automerge": false,
-  "platformAutomerge": false,
-  "packageRules": [
-    {
-      "description": "Keep manual review even when the shared preset enables automerge for an update type.",
-      "matchPackageNames": [
-        "*"
-      ],
-      "automerge": false,
-      "platformAutomerge": false
-    }
-  ]
+  "platformAutomerge": false
 }
