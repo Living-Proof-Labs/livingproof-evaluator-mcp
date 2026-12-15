@@ -63,7 +63,7 @@ def _public_url(url: str | None, run_id: str) -> str | None:
     return url
 
 
-def _read_receipt(folder: Path, run_id: str, source_digest: str, submission_workflow):
+def _read_receipt(folder: Path, run_id: str, reviewed_digests: set[str], submission_workflow):
     # Callers must select a verified GitHub artifact. Digests alone do not
     # authenticate the source of a local receipt.
     meta = json.loads(
@@ -89,7 +89,7 @@ def _read_receipt(folder: Path, run_id: str, source_digest: str, submission_work
     payload = validated_review(event)
     if payload["run_id"] != run_id:
         raise ValueError("Review receipt belongs to another saved run.")
-    if payload["run_sha256"] != source_digest:
+    if payload["run_sha256"] not in reviewed_digests:
         raise ValueError("Review receipt does not match the reviewed run.json bytes.")
     if "accepted_at" not in meta:
         raise ValueError("Acceptance timestamp is missing.")
@@ -144,7 +144,7 @@ def _result(evaluator_id, title, purpose, details, timestamp, source_digest, fac
     }
 
 
-def _record(stage, manifest, evaluator_id, result, output, verdict="INCONCLUSIVE"):
+def _record(stage, manifest, evaluator_id, result, output, verdict="INCONCLUSIVE", *, bundle=None):
     if any(entry["id"] == evaluator_id for entry in manifest["evaluators"]):
         raise ValueError("The saved run already has this evaluator ID.")
     prefix = f"evaluators/{evaluator_id}/"
@@ -169,6 +169,7 @@ def _record(stage, manifest, evaluator_id, result, output, verdict="INCONCLUSIVE
             "The approved evaluation and reviewer identity.",
         ),
     }
+    declared = []
     for relative, data in payloads.items():
         target = stage / relative
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -185,28 +186,36 @@ def _record(stage, manifest, evaluator_id, result, output, verdict="INCONCLUSIVE
                 name,
                 (Path(name).name, "File submitted with the approved human evaluation."),
             )
-        manifest["artifacts"].append(
-            {
-                "path": relative,
-                "role": "evaluator-result" if relative == result_path else "evaluator-output",
-                "producer": evaluator_id,
-                "title": title,
-                "description": description,
-                "size_bytes": len(data),
-                "sha256": sha256(data).hexdigest(),
-                "media_type": media_type_for(relative),
-            }
-        )
-    manifest["evaluators"].append(
-        {
-            "id": evaluator_id,
-            "version": result["evaluator"]["version"],
-            "title": result["descriptor"]["title"],
-            "verdict": verdict,
-            "grading": "none",
-            "result_format": RESULT_FORMAT,
+        file = {
+            "path": relative,
+            "role": "evaluator-result" if relative == result_path else "evaluator-output",
+            "title": title,
+            "description": description,
         }
-    )
+        if bundle is not None:
+            declared.append(file)
+        else:
+            manifest["artifacts"].append(
+                {
+                    **file,
+                    "producer": evaluator_id,
+                    "size_bytes": len(data),
+                    "sha256": sha256(data).hexdigest(),
+                    "media_type": media_type_for(relative),
+                }
+            )
+    evaluator = {
+        "id": evaluator_id,
+        "version": result["evaluator"]["version"],
+        "title": result["descriptor"]["title"],
+        "verdict": verdict,
+        "grading": "none",
+        "result_format": RESULT_FORMAT,
+    }
+    if bundle is not None:
+        bundle.append({"evaluator": evaluator, "files": declared})
+    else:
+        manifest["evaluators"].append(evaluator)
 
 
 def _snapshot_base(source, source_bytes, previous_run, revision):
@@ -266,8 +275,16 @@ def compose(
     source_digest = sha256(source_bytes).hexdigest()
     share_url = _public_url(public_run_url, source.id)
     instructions = _review_guide(submission_workflow)
+    base = _snapshot_base(source, source_bytes, previous_run, revision)
+    # The reviewer may have used the original evidence manifest or the live,
+    # verified predecessor. Keep the receipt bound to the exact bytes they read.
+    reviewed_manifests = {source_digest: source_bytes}
+    if previous_run is not None:
+        previous_bytes = _manifest_bytes(previous_run / "run.json")
+        reviewed_manifests[sha256(previous_bytes).hexdigest()] = previous_bytes
     accepted = [
-        _read_receipt(folder, source.id, source_digest, submission_workflow) for folder in receipts
+        _read_receipt(folder, source.id, set(reviewed_manifests), submission_workflow)
+        for folder in receipts
     ]
     request_ids = [payload["request_id"] for _, payload, _ in accepted]
     if revision is not None and (
@@ -284,18 +301,19 @@ def compose(
     if any(entry["id"] == OFFER for entry in source.manifest["evaluators"]):
         raise ValueError("Use the original Results run, not a previously composed copy.")
 
-    base = _snapshot_base(source, source_bytes, previous_run, revision)
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output.parent) as tmp:
         stage = Path(tmp) / "run"
         stage.mkdir()
         manifest = json.loads(json.dumps(base.manifest))
-        if revision is not None:
-            manifest["revision"] = revision
-        for artifact in base.artifacts:
-            target = stage / artifact.path
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(base.path(artifact), target)
+        additions = [] if revision is not None else None
+        if additions is None:
+            # A display-only preview includes an offer but does not create a
+            # saved revision. Accepted review publication uses Verifier below.
+            for artifact in base.artifacts:
+                target = stage / artifact.path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(base.path(artifact), target)
 
         if previous_run is None:
             _record(
@@ -306,15 +324,19 @@ def compose(
                     OFFER,
                     "AI Agent",
                     "Evaluate this saved run with an AI assistant.",
-                    "Open the review instructions to discuss the evidence and decide whether to submit.",
+                    f"Required before submitting: read {GUIDE}, decode and inspect the MCAP "
+                    "directly when it is primary evidence, and show the exact review to the "
+                    "user for explicit approval.",
                     manifest["started_at"],
                     source_digest,
+                    (("Review guide", f"Open Files → {GUIDE} for evidence and approval steps."),),
                 ),
                 {
                     GUIDE: instructions,
                     "offer.json": json.dumps({"run_url": share_url}).encode(),
                     "source-run.json": source_bytes,
                 },
+                bundle=additions,
             )
         for meta, payload, accepted_at in accepted:
             actor = meta["actor"]
@@ -331,23 +353,36 @@ def compose(
             # The shared descriptor is plain text. Retain the full unmodified
             # rationale separately even when its rendering requires normalization.
             display = " ".join(details.translate(str.maketrans({"<": "‹", ">": "›"})).split())
+            result = _result(
+                evaluator_id,
+                title,
+                "Human evaluation of the saved run; does not grade the run.",
+                (display[:999] + "…" if len(display) > 1000 else display),
+                accepted_at,
+                source_digest,
+                (
+                    ("GitHub submitter", actor),
+                    ("Assisting client (reported)", provider),
+                    ("Submitted verdict", payload["verdict"]),
+                ),
+            )
+            reviewed_digest = payload["run_sha256"]
+            reviewed_output = {}
+            if reviewed_digest != source_digest:
+                name = "reviewed-run.json"
+                reviewed_output[name] = reviewed_manifests[reviewed_digest]
+                result["inputs"].append(
+                    {
+                        "role": "reviewed-run",
+                        "uri": f"evaluators/{evaluator_id}/output/{name}",
+                        "sha256": reviewed_digest,
+                    }
+                )
             _record(
                 stage,
                 manifest,
                 evaluator_id,
-                _result(
-                    evaluator_id,
-                    title,
-                    "Human evaluation of the saved run; does not grade the run.",
-                    (display[:999] + "…") if len(display) > 1000 else display,
-                    accepted_at,
-                    source_digest,
-                    (
-                        ("GitHub submitter", actor),
-                        ("Assisting client (reported)", provider),
-                        ("Submitted verdict", payload["verdict"]),
-                    ),
-                ),
+                result,
                 {
                     "human-review.json": (
                         json.dumps(
@@ -362,10 +397,19 @@ def compose(
                         )
                         + "\n"
                     ).encode(),
+                    **reviewed_output,
                     **{"bundle/" + str(path): data for path, data in attachments.items()},
                 },
                 verdict=payload["verdict"] if payload["verdict"] != "ADVISORY" else "INCONCLUSIVE",
+                bundle=additions,
             )
+        if additions is not None:
+            from livingproof_verifier.update_evaluator import update_evaluators
+
+            bundle_index = stage / "bundle.json"
+            write_json_atomic(bundle_index, additions)
+            update_evaluators(base.folder, bundle_index, output)
+            return
         Run(stage, manifest).verify()
         write_json_atomic(stage / "run.json", manifest)
         stage.rename(output)

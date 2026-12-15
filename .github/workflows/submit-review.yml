@@ -1,10 +1,16 @@
 # SPDX-License-Identifier: Apache-2.0
+# Before dispatch: read the report's review-instructions-v3.md (source:
+# src/livingproof_evaluator_mcp/review-instructions-v3.md), inspect the primary
+# evidence, and show the user the exact payload and mode for explicit approval.
+# GitHub dispatch permission does not establish user approval.
 name: Receive a human evaluation
 on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: "Validate reviewer and payload without saving or attaching a review"
+        description: >-
+          Validate without saving or attaching a review. Get explicit user
+          approval of the exact payload and dry-run mode before dispatch.
         required: false
         type: boolean
         default: false
@@ -21,7 +27,9 @@ on:
         required: true
         type: string
       verdict:
-        description: "Human-selected verdict"
+        description: >-
+          Read review-instructions-v3.md in the report Files and inspect the
+          primary evidence (decode MCAP when required). Use the user-approved verdict.
         required: true
         type: choice
         options:
@@ -29,7 +37,9 @@ on:
           - FAIL
           - ADVISORY
       rationale:
-        description: "Reason for the verdict. Saved verbatim in a downloadable artifact."
+        description: >-
+          Show the user the exact review payload and mode. Get explicit user
+          approval before dispatching. The rationale is saved verbatim.
         required: true
         type: string
       assisting_client:
@@ -78,9 +88,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          uv run --no-project --python 3.12 --with . \
+          uv run --no-project --python 3.12 --with '.[publisher]' \
             --with livingproof-reporter==5.0.0 --with 'livingproof-results>=4.2.0,<5' \
-            python -m livingproof_evaluator_mcp.g1_reviews \
+            python -m livingproof_evaluator_mcp.review_publication \
             --repo "$GITHUB_REPOSITORY" --receipt "$RUNNER_TEMP" \
             --output "$RUNNER_TEMP/g1-reviewed" \
             --public-root https://docs.livingprooflabs.com/livingproof-evaluator-mcp/reports/g1-hallway
