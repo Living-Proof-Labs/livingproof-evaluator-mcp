@@ -9,6 +9,17 @@ workflow, approval step, and receipt.
 
 A robot trial should not have to wait for an external evaluator. Publish the first judgment from the deterministic checks, then let an authorized evaluator add a second opinion on the same run. Start with one recorded run and one external evaluator. Roboto is a candidate, not a dependency.
 
+## Run the G1 MuJoCo hallway
+
+In GitHub Actions, choose **G1 MuJoCo hallway → Run workflow** on `main`.
+It never runs on commit or push. It uses the pinned verification template trial,
+saves the original Results as `livingproof-results-<run UUID>-r1`, and publishes
+the report with the Dot evaluation offer. The
+[G1 hallway history](https://docs.livingprooflabs.com/livingproof-evaluator-mcp/reports/g1-hallway/)
+keeps up to 20 recent successful workflow runs whose report artifacts are still
+retained (requested retention: 90 days). Each run gets a separate URL. A workflow
+success does not imply that the recorded robot verdict is PASS.
+
 ## Develop the evaluator
 
 Open the shared devcontainer, then run `task verify` and `task package`. From its project environment, run `.venv/bin/livingproof evaluator-mcp --help` or `.venv/bin/livingproof evaluator-mcp status`. These commands do not contact a provider.

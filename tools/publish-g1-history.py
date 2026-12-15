@@ -1,0 +1,122 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Build the G1 hallway history from successful main-branch dispatch artifacts."""
+
+import argparse
+import json
+import re
+import shutil
+import subprocess
+from html import escape
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+RUN_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
+PREFIX = "g1-hallway-site-"
+HISTORY_LIMIT = 20
+
+
+def gh(*args):
+    return subprocess.check_output(["gh", *args], text=True)
+
+
+def collect(repo, stage):
+    workflows = json.loads(gh("api", f"repos/{repo}/actions/workflows", "--paginate", "--slurp"))
+    workflow = next(
+        (
+            flow["id"]
+            for page in workflows
+            for flow in page["workflows"]
+            if flow["path"] == ".github/workflows/g1-hallway.yml"
+        ),
+        None,
+    )
+    if workflow is None:
+        return
+    runs = json.loads(
+        gh(
+            "run",
+            "list",
+            "--repo",
+            repo,
+            "--workflow",
+            str(workflow),
+            "--branch",
+            "main",
+            "--event",
+            "workflow_dispatch",
+            "--status",
+            "success",
+            "--limit",
+            str(HISTORY_LIMIT),
+            "--json",
+            "databaseId",
+        )
+    )
+    for run in runs:
+        run_id = str(run["databaseId"])
+        pages = json.loads(
+            gh("api", f"repos/{repo}/actions/runs/{run_id}/artifacts", "--paginate", "--slurp")
+        )
+        archives = [
+            item["name"]
+            for page in pages
+            for item in page["artifacts"]
+            if not item["expired"]
+            and item["name"].startswith(PREFIX)
+            and RUN_ID.fullmatch(item["name"][len(PREFIX):])
+        ]
+        for archive in archives:
+            target = stage / archive
+            if target.exists():
+                raise ValueError(f"Duplicate report archive: {archive}")
+            gh("run", "download", run_id, "--repo", repo, "--name", archive, "--dir", str(target))
+
+
+def assemble(stage, output):
+    output.mkdir(parents=True, exist_ok=True)
+    entries = []
+    for archive in sorted(stage.iterdir()):
+        if not archive.name.startswith(PREFIX):
+            continue
+        run_id = archive.name[len(PREFIX):]
+        folder = archive / run_id
+        if not RUN_ID.fullmatch(run_id) or not (folder / "index.html").is_file():
+            raise ValueError(f"Invalid report archive: {archive.name}")
+        if not (folder / "run" / run_id / "index.html").is_file():
+            raise ValueError(f"Missing static review page: {run_id}")
+        manifest = json.loads((folder / "runs" / run_id / "run.json").read_bytes())
+        if manifest["id"] != run_id:
+            raise ValueError(f"Archive and run manifest disagree: {run_id}")
+        if any(path.is_symlink() for path in folder.rglob("*")):
+            raise ValueError(f"Unsafe report archive: {archive.name}")
+        shutil.copytree(folder, output / run_id)
+        entries.append((manifest["started_at"], run_id, manifest["verdict"]))
+
+    items = "\n".join(
+        f'<li><a href="{run_id}/">{escape(date)} · {escape(verdict)} · {run_id}</a></li>'
+        for date, run_id, verdict in sorted(entries, reverse=True)
+    )
+    body = f"<ul>{items}</ul>" if items else "<p>No G1 hallway runs published yet.</p>"
+    (output / "index.html").write_text(
+        "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\">"
+        "<title>G1 MuJoCo hallway history</title><main>"
+        "<h1>G1 MuJoCo hallway history</h1>"
+        "<p>Runs are generated on demand. The most recent retained runs appear below.</p>"
+        f"{body}</main></html>\n",
+        encoding="utf-8",
+    )
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--repo", required=True)
+    parser.add_argument("--site", type=Path, required=True)
+    args = parser.parse_args()
+    with TemporaryDirectory() as directory:
+        staging = Path(directory)
+        collect(args.repo, staging)
+        assemble(staging, args.site / "reports" / "g1-hallway")
+
+
+if __name__ == "__main__":
+    main()

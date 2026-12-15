@@ -1,0 +1,89 @@
+# SPDX-License-Identifier: Apache-2.0
+name: G1 MuJoCo hallway
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  RUNTIME: ghcr.io/living-proof-labs/livingproof:17.0.1@sha256:4c45872a964f720c218b27c7e9a482bc847d634ad19e672f9ebf49d094bbedca
+  REPORT_ROOT: https://docs.livingprooflabs.com/livingproof-evaluator-mcp/reports/g1-hallway
+
+jobs:
+  verify-and-report:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Check out the pinned template trial
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          repository: Living-Proof-Labs/verification-report-template
+          ref: 7c6313c1008c9a9ae0ca4bf7919487e046ae13f2 # v1.5.6
+          path: g1-template
+          persist-credentials: false
+      - name: Set up Living Proof
+        uses: Living-Proof-Labs/livingproof/.github/actions/system-test@817d9df55dacd5349dfd793e3aac738a6224362d # v17.0.1
+        with:
+          step: setup-shim
+          image: ${{ env.RUNTIME }}
+      - name: Verify G1 in MuJoCo
+        id: verify
+        uses: Living-Proof-Labs/verify-action@a0b7dd28b06095ae45e0c4a822a1c5d843771abe # v1.5.2
+        with:
+          commit: ${{ github.sha }}
+          config: g1-template/.github/livingproof/g1-mujoco.json
+          robot: g1
+          sim: mujoco
+          output: ${{ runner.temp }}/livingproof-results
+      - name: Save the original Results as revision 1
+        id: results
+        uses: Living-Proof-Labs/livingproof-results-github-actions@d54139d561946de04fbee3b0754e9b6e1f25c6f0 # v4.0.0
+        with:
+          source: ${{ runner.temp }}/livingproof-results
+          artifact-name: livingproof-results-${{ steps.verify.outputs.run_id }}-r1
+          retention-days: 90
+      - name: Render the saved Results
+        uses: Living-Proof-Labs/report-action@3b5d161f4c4c4588d8ae369de627899432c929f8 # v1.3.5
+        with:
+          target: ${{ github.repository }}#${{ steps.results.outputs.artifact-id }}
+          output: ${{ runner.temp }}/g1-source-report
+          artifact-name: livingproof-report-${{ github.run_id }}-${{ github.run_attempt }}-g1-hallway
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+      - name: Add the installed MCP evaluation offer without changing the saved verdict
+        env:
+          RUN_ID: ${{ steps.verify.outputs.run_id }}
+          VERIFIED_RUN: ${{ steps.verify.outputs.run_json }}
+        run: |
+          set -euo pipefail
+          [[ "$RUN_ID" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$ ]]
+          cmp "$VERIFIED_RUN" "$RUNNER_TEMP/g1-source-report/runs/$RUN_ID/run.json"
+          uv venv --python 3.12 "$RUNNER_TEMP/g1-view"
+          python="$RUNNER_TEMP/g1-view/bin/python"
+          uv pip install --python "$python" . 'livingproof-reporter==5.0.0'
+          "$python" tools/installed-view-preview.py \
+            --report "$RUNNER_TEMP/g1-source-report" \
+            --output "$RUNNER_TEMP/g1-site/$RUN_ID" \
+            --public-report-root "$REPORT_ROOT/$RUN_ID" \
+            --submission-workflow "https://github.com/$GITHUB_REPOSITORY/actions/workflows/submit-review.yml" \
+            --allow-any-verdict
+          cmp "$VERIFIED_RUN" "$RUNNER_TEMP/g1-site/$RUN_ID/runs/$RUN_ID/evaluators/ai-agent/output/source-run.json"
+      - name: Retain this run's report for the history publisher
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: g1-hallway-site-${{ steps.verify.outputs.run_id }}
+          path: ${{ runner.temp }}/g1-site
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 90
+      - name: Link the report
+        env:
+          RUN_ID: ${{ steps.verify.outputs.run_id }}
+        run: |
+          printf 'G1 hallway report (after Pages publishes): [%s](%s/%s/)\n' \
+            "$RUN_ID" "$REPORT_ROOT" "$RUN_ID" >> "$GITHUB_STEP_SUMMARY"
