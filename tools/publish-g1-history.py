@@ -72,9 +72,24 @@ def collect(repo, stage):
             gh("run", "download", run_id, "--repo", repo, "--name", archive, "--dir", str(target))
 
 
-def assemble(stage, output):
+def render_report(selected, output):
+    from livingproof_reporter.assemble import assemble as render
+    from livingproof_results import rebuild_index, verify_run
+
+    with TemporaryDirectory() as directory:
+        stage = Path(directory)
+        for folder, run_id in selected:
+            source = folder / "runs" / run_id
+            verify_run(source)
+            shutil.copytree(source, stage / "runs" / run_id)
+        rebuild_index(stage)
+        render(stage, output)
+
+
+def assemble(stage, output, *, renderer=None):
     output.mkdir(parents=True, exist_ok=True)
     entries = []
+    selected = []
     for archive in sorted(stage.iterdir()):
         if not archive.name.startswith(PREFIX):
             continue
@@ -91,6 +106,12 @@ def assemble(stage, output):
             raise ValueError(f"Unsafe report archive: {archive.name}")
         shutil.copytree(folder, output / run_id)
         entries.append((manifest["started_at"], run_id, manifest["verdict"]))
+        selected.append((folder, run_id))
+
+    comparison = ""
+    if renderer is not None and selected:
+        renderer(selected, output / "compare")
+        comparison = '<p><a href="compare/">Open Reporter history and comparison</a></p>'
 
     items = "\n".join(
         f'<li><a href="{run_id}/">{escape(date)} · {escape(verdict)} · {run_id}</a></li>'
@@ -102,7 +123,7 @@ def assemble(stage, output):
         "<title>G1 MuJoCo hallway history</title><main>"
         "<h1>G1 MuJoCo hallway history</h1>"
         "<p>Runs are generated on demand. The most recent retained runs appear below.</p>"
-        f"{body}</main></html>\n",
+        f"{comparison}{body}</main></html>\n",
         encoding="utf-8",
     )
 
@@ -115,7 +136,7 @@ def main():
     with TemporaryDirectory() as directory:
         staging = Path(directory)
         collect(args.repo, staging)
-        assemble(staging, args.site / "reports" / "g1-hallway")
+        assemble(staging, args.site / "reports" / "g1-hallway", renderer=render_report)
 
 
 if __name__ == "__main__":
