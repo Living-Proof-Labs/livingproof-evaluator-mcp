@@ -63,7 +63,7 @@ def _public_url(url: str | None, run_id: str) -> str | None:
     return url
 
 
-def _read_receipt(folder: Path, run_id: str, source_digest: str, submission_workflow):
+def _read_receipt(folder: Path, run_id: str, reviewed_digests: set[str], submission_workflow):
     # Callers must select a verified GitHub artifact. Digests alone do not
     # authenticate the source of a local receipt.
     meta = json.loads(
@@ -89,7 +89,7 @@ def _read_receipt(folder: Path, run_id: str, source_digest: str, submission_work
     payload = validated_review(event)
     if payload["run_id"] != run_id:
         raise ValueError("Review receipt belongs to another saved run.")
-    if payload["run_sha256"] != source_digest:
+    if payload["run_sha256"] not in reviewed_digests:
         raise ValueError("Review receipt does not match the reviewed run.json bytes.")
     if "accepted_at" not in meta:
         raise ValueError("Acceptance timestamp is missing.")
@@ -266,8 +266,16 @@ def compose(
     source_digest = sha256(source_bytes).hexdigest()
     share_url = _public_url(public_run_url, source.id)
     instructions = _review_guide(submission_workflow)
+    base = _snapshot_base(source, source_bytes, previous_run, revision)
+    # The reviewer may have used the original evidence manifest or the live,
+    # verified predecessor. Keep the receipt bound to the exact bytes they read.
+    reviewed_manifests = {source_digest: source_bytes}
+    if previous_run is not None:
+        previous_bytes = _manifest_bytes(previous_run / "run.json")
+        reviewed_manifests[sha256(previous_bytes).hexdigest()] = previous_bytes
     accepted = [
-        _read_receipt(folder, source.id, source_digest, submission_workflow) for folder in receipts
+        _read_receipt(folder, source.id, set(reviewed_manifests), submission_workflow)
+        for folder in receipts
     ]
     request_ids = [payload["request_id"] for _, payload, _ in accepted]
     if revision is not None and (
@@ -284,7 +292,6 @@ def compose(
     if any(entry["id"] == OFFER for entry in source.manifest["evaluators"]):
         raise ValueError("Use the original Results run, not a previously composed copy.")
 
-    base = _snapshot_base(source, source_bytes, previous_run, revision)
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output.parent) as tmp:
         stage = Path(tmp) / "run"
@@ -331,23 +338,36 @@ def compose(
             # The shared descriptor is plain text. Retain the full unmodified
             # rationale separately even when its rendering requires normalization.
             display = " ".join(details.translate(str.maketrans({"<": "‹", ">": "›"})).split())
+            result = _result(
+                evaluator_id,
+                title,
+                "Human evaluation of the saved run; does not grade the run.",
+                (display[:999] + "…" if len(display) > 1000 else display),
+                accepted_at,
+                source_digest,
+                (
+                    ("GitHub submitter", actor),
+                    ("Assisting client (reported)", provider),
+                    ("Submitted verdict", payload["verdict"]),
+                ),
+            )
+            reviewed_digest = payload["run_sha256"]
+            reviewed_output = {}
+            if reviewed_digest != source_digest:
+                name = "reviewed-run.json"
+                reviewed_output[name] = reviewed_manifests[reviewed_digest]
+                result["inputs"].append(
+                    {
+                        "role": "reviewed-run",
+                        "uri": f"evaluators/{evaluator_id}/output/{name}",
+                        "sha256": reviewed_digest,
+                    }
+                )
             _record(
                 stage,
                 manifest,
                 evaluator_id,
-                _result(
-                    evaluator_id,
-                    title,
-                    "Human evaluation of the saved run; does not grade the run.",
-                    (display[:999] + "…") if len(display) > 1000 else display,
-                    accepted_at,
-                    source_digest,
-                    (
-                        ("GitHub submitter", actor),
-                        ("Assisting client (reported)", provider),
-                        ("Submitted verdict", payload["verdict"]),
-                    ),
-                ),
+                result,
                 {
                     "human-review.json": (
                         json.dumps(
@@ -362,6 +382,7 @@ def compose(
                         )
                         + "\n"
                     ).encode(),
+                    **reviewed_output,
                     **{"bundle/" + str(path): data for path, data in attachments.items()},
                 },
                 verdict=payload["verdict"] if payload["verdict"] != "ADVISORY" else "INCONCLUSIVE",
