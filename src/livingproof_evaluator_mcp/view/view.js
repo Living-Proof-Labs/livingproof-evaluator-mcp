@@ -3,24 +3,19 @@
   "use strict";
   const protocol = "livingproof-view/1";
   const panel = document.getElementById("view");
-  const chatgpt = document.getElementById("chatgpt");
-  const claude = document.getElementById("claude");
-  const grok = document.getElementById("grok");
-  const antigravity = document.getElementById("antigravity");
-  const providers = [chatgpt, claude, grok, antigravity];
-  const copyPanel = document.getElementById("antigravity-copy");
+  const dot = document.getElementById("dot");
+  const copyPanel = document.getElementById("prompt-copy");
   const promptField = document.getElementById("review-prompt");
   const copyButton = document.getElementById("copy-prompt");
   const copyStatus = document.getElementById("copy-status");
   const unavailable = document.getElementById("launch-unavailable");
   let initialized = false;
   let pageUrl;
+  let offeredRunUrl;
 
   function setLaunch(sharedUrl) {
-    for (const link of providers) {
-      link.removeAttribute("href");
-      link.setAttribute("aria-disabled", "true");
-    }
+    dot.removeAttribute("href");
+    dot.setAttribute("aria-disabled", "true");
     copyPanel.hidden = true;
     promptField.value = "";
     copyStatus.textContent = "";
@@ -39,32 +34,26 @@
     if (!run) return;
     const selected = new URLSearchParams(opened.hash.slice(1)).get("run");
     const root = report.pathname.replace(/(?:run|print)\/[0-9a-f-]{36}\/$/, "");
-    if (opened.pathname !== root + "run/" + run + "/" &&
-        !(selected === run && [root, root + "index.html"].includes(opened.pathname))) return;
+    const reportIndex = [root, root + "index.html"].includes(opened.pathname);
+    // Older Reporter versions mount the selected run's evaluator without setting
+    // a hash on single-run reports. The file response is scoped to that frame.
+    const matchingIndex = reportIndex && (!opened.hash || selected === run);
+    if (opened.pathname !== root + "run/" + run + "/" && !matchingIndex) return;
     const reviewUrl = report;
     const prompt = "Help me evaluate this robot run: " + reviewUrl.href;
-    for (const [link, address] of [
-      [chatgpt, "https://chatgpt.com/"],
-      [claude, "https://claude.ai/new"],
-      [grok, "https://grok.com/"],
-    ]) {
-      const chat = new URL(address);
-      chat.searchParams.set("q", prompt);
-      link.href = chat.href;
-    }
-    antigravity.href = "https://antigravity.google.com/remote/";
+    const chat = new URL("https://chatgpt.com/dots");
+    chat.searchParams.set("q", prompt);
+    dot.href = chat.href;
     promptField.value = prompt;
     copyPanel.hidden = false;
-    for (const link of providers) link.removeAttribute("aria-disabled");
+    dot.removeAttribute("aria-disabled");
     unavailable.hidden = true;
   }
 
-  for (const link of providers) {
-    link.addEventListener("click", (event) => {
-      event.preventDefault();
-      if (link.hasAttribute("href")) send("open", { url: link.href });
-    });
-  }
+  dot.addEventListener("click", (event) => {
+    event.preventDefault();
+    if (dot.hasAttribute("href")) send("open", { url: dot.href });
+  });
 
   copyButton.addEventListener("click", async (event) => {
     if (!event.isTrusted || copyPanel.hidden || !promptField.value) return;
@@ -88,7 +77,7 @@
     if (promptField.value !== prompt || copyPanel.hidden) return;
     if (copied) copyButton.focus();
     copyStatus.textContent = copied
-      ? "Copied. Paste it into Antigravity Remote."
+      ? "Copied. Paste it into your Dot."
       : "Automatic copy is unavailable. Copy the selected prompt.";
   });
 
@@ -116,6 +105,7 @@
     if (message.type === "init") {
       applyTheme(message.theme);
       pageUrl = message.page_url;
+      offeredRunUrl = undefined;
       setLaunch(null);
       const offer = message.files?.find(({ path }) => path === "evaluators/ai-agent/output/offer.json");
       if (offer) send("read", { id: 1, path: offer.path });
@@ -123,12 +113,14 @@
       sendHeight("rendered");
     } else if (message.type === "page" && initialized) {
       pageUrl = message.page_url;
-      setLaunch(null);
+      setLaunch(offeredRunUrl);
     } else if (message.type === "file" && message.ok && message.id === 1 &&
         message.path === "evaluators/ai-agent/output/offer.json") {
       try {
-        setLaunch(JSON.parse(message.text).run_url);
+        offeredRunUrl = JSON.parse(message.text).run_url;
+        setLaunch(offeredRunUrl);
       } catch {
+        offeredRunUrl = undefined;
         setLaunch(null);
       }
     } else if (message.type === "theme") {

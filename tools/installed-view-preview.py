@@ -4,6 +4,7 @@
 import argparse
 import json
 from hashlib import sha256
+from html import escape
 from importlib.metadata import version
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -14,20 +15,69 @@ from livingproof_results import rebuild_index, run_ids, verify_run
 from livingproof_evaluator_mcp.report_reviews import OFFER, compose
 
 
-def build(source: Path, output: Path) -> None:
+def write_run_page(output: Path, run_id: str, verdict: str) -> None:
+    """Give the review agent an addressable entry to the saved run and guide."""
+    page = output / "run" / run_id / "index.html"
+    page.parent.mkdir(parents=True)
+    folder = f"../../runs/{run_id}"
+    offer = f"{folder}/evaluators/ai-agent/output"
+    files = output / "runs" / run_id / "evaluators" / "ai-agent" / "output"
+    manifest = escape((files / "source-run.json").read_text(encoding="utf-8"))
+    instructions = escape((files / "review-instructions-v3.md").read_text(encoding="utf-8"))
+    page.write_text(
+        f"""<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>Living Proof run {escape(run_id)}</title>
+<main>
+<h1>Living Proof run {escape(run_id)}</h1>
+<p>Recorded verdict: <strong>{escape(verdict)}</strong></p>
+<ul>
+<li><a href="{offer}/review-instructions-v3.md">Review instructions</a></li>
+<li><a href="{offer}/source-run.json">Original run manifest</a></li>
+<li><a href="{folder}/run.json">Report run manifest and file inventory</a></li>
+<li><a href="../../index.html#run={run_id}">Open interactive report</a></li>
+</ul>
+<h2>Review instructions</h2>
+<pre>{instructions}</pre>
+<h2>Original run manifest</h2>
+<pre>{manifest}</pre>
+</main>
+</html>
+""",
+        encoding="utf-8",
+    )
+
+
+def build(
+    source: Path,
+    output: Path,
+    *,
+    public_report_root: str = "",
+    submission_workflow: str = "",
+    allow_any_verdict: bool = False,
+) -> None:
     (run_id,) = run_ids(source)
     saved = source / "runs" / run_id
     original = verify_run(saved)
     manifest = (saved / "run.json").read_bytes()
-    if original.manifest["verdict"] != "PASS":
+    if not allow_any_verdict and original.manifest["verdict"] != "PASS":
         raise ValueError("Expected the saved PASS case from the system test.")
     if output.exists() or output.resolve().is_relative_to(source.resolve()):
         raise ValueError("Use a new output directory outside the input report.")
     with TemporaryDirectory() as directory:
         stage = Path(directory)
-        compose(saved, stage / "runs" / run_id)
+        run_url = f"{public_report_root.rstrip('/')}/run/{run_id}/" if public_report_root else None
+        compose(
+            saved,
+            stage / "runs" / run_id,
+            public_run_url=run_url,
+            submission_workflow=submission_workflow or None,
+        )
         rebuild_index(stage)
         assemble(stage, output)
+    if public_report_root:
+        write_run_page(output, run_id, original.manifest["verdict"])
 
     rendered = verify_run(output / "runs" / run_id)
     if rendered.manifest["verdict"] != original.manifest["verdict"]:
@@ -57,8 +107,17 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--report", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--public-report-root", default="")
+    parser.add_argument("--submission-workflow", default="")
+    parser.add_argument("--allow-any-verdict", action="store_true")
     args = parser.parse_args()
-    build(args.report, args.output)
+    build(
+        args.report,
+        args.output,
+        public_report_root=args.public_report_root,
+        submission_workflow=args.submission_workflow,
+        allow_any_verdict=args.allow_any_verdict,
+    )
 
 
 if __name__ == "__main__":

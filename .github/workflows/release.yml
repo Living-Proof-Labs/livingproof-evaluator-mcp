@@ -19,7 +19,7 @@ jobs:
     if: >-
       !cancelled() && needs.verify.result == 'success' &&
       github.event_name == 'push' && github.ref == 'refs/heads/main'
-    uses: Living-Proof-Labs/livingproof/.github/workflows/system-test.yml@95f73586a5606c280006e163b754b3ad12013278 # v16.1.2
+    uses: Living-Proof-Labs/livingproof/.github/workflows/system-test.yml@817d9df55dacd5349dfd793e3aac738a6224362d # v17.0.1
     permissions:
       contents: read
       actions: read
@@ -27,6 +27,7 @@ jobs:
       # An absent output must fail artifact lookup, not run the baseline.
       candidate-artifact: ${{ needs.verify.outputs.candidate-artifact || 'missing-required-mcp-candidate-wheel' }}
       summary-label: MCP candidate compatibility (shared mocks only)
+      image-ref: ghcr.io/living-proof-labs/livingproof@sha256:4c45872a964f720c218b27c7e9a482bc847d634ad19e672f9ebf49d094bbedca # v17.0.1 root
       artifact-prefix: mcp-candidate
   human-review-preview:
     name: MCP human evaluation preview (not required)
@@ -37,6 +38,7 @@ jobs:
     with:
       source-report: mcp-candidate-report-pass-${{ github.run_id }}-${{ github.run_attempt }}
       candidate-artifact: ${{ needs.verify.outputs.candidate-artifact }}
+      public-report-root: ${{ github.repository == 'Living-Proof-Labs/livingproof-evaluator-mcp' && 'https://docs.livingprooflabs.com/livingproof-evaluator-mcp/system-test' || '' }}
   release:
     needs: verify
     if: >-
@@ -45,7 +47,7 @@ jobs:
       vars.RELEASES_ENABLED != 'false' && needs.verify.result == 'success'
     permissions:
       contents: write
-    uses: Living-Proof-Labs/release-action/.github/workflows/semantic-release.yml@23d1e0e5b80c0ecf01f842d31d3ec014431d038e # v1.5.1
+    uses: Living-Proof-Labs/release-action/.github/workflows/semantic-release.yml@d344c3ab5fd51db5529dde3e2f69bbc07a660320 # v1.5.0
     with:
       draft-release: true
   package:
@@ -109,7 +111,7 @@ jobs:
         working-directory: dist
         run: sha256sum --strict -c SHA256SUMS
       - name: Attach assets and publish the draft
-        uses: Living-Proof-Labs/release-action/.github/actions/publish-draft-release@23d1e0e5b80c0ecf01f842d31d3ec014431d038e # v1.5.1
+        uses: Living-Proof-Labs/release-action/.github/actions/publish-draft-release@d344c3ab5fd51db5529dde3e2f69bbc07a660320 # v1.5.0
         with:
           asset-policy: strict
           tag: ${{ needs.release.outputs.git-tag }}
@@ -186,11 +188,12 @@ jobs:
           merge-multiple: true
           path: ${{ runner.temp }}/mcp-system-test
       - id: build
-        uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/build-manual@bbfcca6a52dc90ec06253f831a5a8f9e91bfba40 # v1.2.3
+        uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/build-manual@acda39833d340edaecb564a704fdf7883b043924 # v2.1.0
         env:
           MCP_PREVIEW_REPORT: ${{ steps.system-test-report.outcome == 'success' && format('{0}/mcp-system-test', runner.temp) || '' }}
         with:
           mode: release
+          release-retention-days: 30
           version: ${{ needs.release.outputs.version }}
           release-tag: ${{ needs.release.outputs.git-tag }}
           source-commit: ${{ needs.release.outputs.commit }}
@@ -214,6 +217,10 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
       - name: Require a valid Pages artifact ID
         env:
           UPLOADED_ID: ${{ needs.build-manual.outputs.artifact-id }}
@@ -284,6 +291,17 @@ jobs:
         with:
           main-dir: ${{ runner.temp }}/release-manual
           preview-workflow: manual.yml
+          output-dir: ${{ runner.temp }}/combined-site
+      - name: Add the retained G1 hallway reports
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/publish-g1-history.py --repo "$GITHUB_REPOSITORY" --site "$RUNNER_TEMP/combined-site"
+      - name: Upload the manual, previews, and G1 history
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          name: github-pages-with-g1
+          path: ${{ runner.temp }}/combined-site
+          include-hidden-files: true
       - name: Check deployment freshness
         id: freshness
         env:
@@ -306,3 +324,5 @@ jobs:
         if: steps.freshness.outputs.current == 'true'
         id: deployment
         uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5
+        with:
+          artifact_name: github-pages-with-g1

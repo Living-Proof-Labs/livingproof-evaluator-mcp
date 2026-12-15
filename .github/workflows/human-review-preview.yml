@@ -11,6 +11,10 @@ on:
         required: false
         type: string
         default: ''
+      public-report-root:
+        description: Public HTTPS location of this system-test report, when published
+        type: string
+        default: ''
     outputs:
       installed-report-id:
         description: Artifact ID of the mock report with the installed evaluator view
@@ -65,6 +69,8 @@ jobs:
       - name: Assemble using the installed evaluator package
         if: inputs.candidate-artifact != ''
         shell: bash
+        env:
+          REPORT_ROOT: ${{ inputs.public-report-root }}
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -78,12 +84,17 @@ jobs:
           uv venv --python 3.12 "$RUNNER_TEMP/mcp-preview-venv"
           preview_python="$RUNNER_TEMP/mcp-preview-venv/bin/python"
           results_version=$(.venv/bin/python -c 'from importlib.metadata import version; print(version("livingproof-results"))')
-          # Reporter 3.38 supports package views and the current Results v2 preview.
-          uv pip install --python "$preview_python" 'livingproof-reporter==3.38.0' \
+          # Reporter 5 reads Results 4 and discovers views from installed evaluator packages.
+          uv pip install --python "$preview_python" 'livingproof-reporter==5.0.0' \
             "livingproof-results==$results_version" "${wheels[0]}"
+          workflow=
+          if [[ -n "$REPORT_ROOT" ]]; then
+            workflow="https://github.com/$GITHUB_REPOSITORY/actions/workflows/submit-review.yml"
+          fi
           "$preview_python" tools/installed-view-preview.py \
             --report "$RUNNER_TEMP/mcp-original-report" \
-            --output "$RUNNER_TEMP/mcp-installed-view"
+            --output "$RUNNER_TEMP/mcp-installed-view" \
+            --public-report-root "$REPORT_ROOT" --submission-workflow "$workflow"
       - name: Upload the installed evaluator report
         if: inputs.candidate-artifact != ''
         id: installed-view
@@ -102,5 +113,5 @@ jobs:
           printf '%s\n' '### Installed MCP evaluator view' \
             "[Download the package-discovery preview]($PREVIEW_URL)." \
             'Extract and serve the folder locally; open AI Agent on the saved PASS run.' \
-            'This preview has no submission destination and does not deploy Pages.' \
+            'This job does not dispatch a review or deploy Pages.' \
             >> "$GITHUB_STEP_SUMMARY"
