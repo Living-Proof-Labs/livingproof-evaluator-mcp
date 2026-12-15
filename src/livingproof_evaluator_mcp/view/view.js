@@ -12,26 +12,35 @@
   let initialized = false;
   let pageUrl;
   let offeredRunUrl;
+  let noOfferReason;
 
-  function setLaunch(sharedUrl) {
+  function setLaunch(sharedUrl, reason = "No shareable review link is configured for this run.") {
     dot.removeAttribute("href");
-    dot.setAttribute("aria-disabled", "true");
+    dot.hidden = true;
     copyPanel.hidden = true;
     promptField.value = "";
     copyStatus.textContent = "";
     unavailable.hidden = false;
+    unavailable.textContent = reason;
     if (typeof sharedUrl !== "string" || typeof pageUrl !== "string") return;
     let report, opened;
     try {
       report = new URL(sharedUrl);
       opened = new URL(pageUrl);
     } catch {
+      unavailable.textContent = "The report supplied an invalid review link.";
       return;
     }
     if (report.protocol !== "https:" || report.origin !== opened.origin ||
-        report.username || report.password || report.search || report.hash) return;
+        report.username || report.password || report.search || report.hash) {
+      unavailable.textContent = "The review link is not a shareable HTTPS link on this report site.";
+      return;
+    }
     const run = report.pathname.match(/\/(?:run|print)\/([0-9a-f-]{36})\/$/)?.[1];
-    if (!run) return;
+    if (!run) {
+      unavailable.textContent = "The review link does not identify a saved run.";
+      return;
+    }
     const selected = new URLSearchParams(opened.hash.slice(1)).get("run");
     const root = report.pathname.replace(/(?:run|print)\/[0-9a-f-]{36}\/$/, "");
     const reportIndex = [root, root + "index.html"].includes(opened.pathname);
@@ -47,6 +56,9 @@
     const matchingComparison = compareRoot && selected === run &&
       [compareRoot, compareRoot + "index.html"].includes(opened.pathname);
     if (opened.pathname !== root + "run/" + run + "/" && !matchingIndex && !matchingComparison) {
+      unavailable.textContent = compareRoot && [compareRoot, compareRoot + "index.html"].includes(opened.pathname) && !selected
+        ? "Select a run in the comparison to review it with your Dot."
+        : "This page does not match the saved run in the review link. Open the standalone report from the history.";
       return;
     }
     const reviewUrl = report;
@@ -56,7 +68,7 @@
     dot.href = chat.href;
     promptField.value = prompt;
     copyPanel.hidden = false;
-    dot.removeAttribute("aria-disabled");
+    dot.hidden = false;
     unavailable.hidden = true;
   }
 
@@ -116,22 +128,36 @@
       applyTheme(message.theme);
       pageUrl = message.page_url;
       offeredRunUrl = undefined;
-      setLaunch(null);
       const offer = message.files?.find(({ path }) => path === "evaluators/ai-agent/output/offer.json");
-      if (offer) send("read", { id: 1, path: offer.path });
+      if (offer) {
+        noOfferReason = "Loading the review link for this run…";
+        setLaunch(null, noOfferReason);
+        send("read", { id: 1, path: offer.path });
+      } else {
+        noOfferReason = "This report has no review link for the selected run.";
+        setLaunch(null, noOfferReason);
+      }
       initialized = true;
       sendHeight("rendered");
     } else if (message.type === "page" && initialized) {
       pageUrl = message.page_url;
-      setLaunch(offeredRunUrl);
-    } else if (message.type === "file" && message.ok && message.id === 1 &&
+      setLaunch(offeredRunUrl, noOfferReason);
+    } else if (message.type === "file" && message.id === 1 &&
         message.path === "evaluators/ai-agent/output/offer.json") {
+      if (!message.ok) {
+        offeredRunUrl = undefined;
+        noOfferReason = "Reporter could not read the review link for this run.";
+        setLaunch(null, noOfferReason);
+        return;
+      }
       try {
         offeredRunUrl = JSON.parse(message.text).run_url;
+        noOfferReason = undefined;
         setLaunch(offeredRunUrl);
       } catch {
         offeredRunUrl = undefined;
-        setLaunch(null);
+        noOfferReason = "The report supplied an invalid review link.";
+        setLaunch(null, noOfferReason);
       }
     } else if (message.type === "theme") {
       applyTheme(message.theme);

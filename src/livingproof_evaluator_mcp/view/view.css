@@ -15,7 +15,6 @@ p { margin: 0 0 6px; line-height: 1.5; }
   font: inherit;
   font-weight: 600;
 }
-#launch a[aria-disabled="true"] { border-color: var(--muted, #52606d); color: var(--muted, #52606d); }
 #launch-unavailable:not([hidden]), #local-note:not([hidden]) { margin-top: 8px; }
 #prompt-copy:not([hidden]) { display: grid; gap: 6px; margin-top: 10px; }
 #review-prompt { box-sizing: border-box; width: 100%; font: inherit; }
