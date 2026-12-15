@@ -63,8 +63,7 @@ def collect(repo, stage):
             item["name"]
             for page in pages
             for item in page["artifacts"]
-            if not item["expired"]
-            and ARCHIVE.fullmatch(item["name"])
+            if not item["expired"] and ARCHIVE.fullmatch(item["name"])
         ]
         for archive in archives:
             target = stage / archive
