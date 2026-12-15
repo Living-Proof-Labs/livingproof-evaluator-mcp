@@ -280,17 +280,31 @@ def test_real_receipt_binds_review_to_workflow_and_manifest(saved, tmp_path):
     assert result["descriptor"]["title"] == "reviewer + ChatGPT"
 
 
-def test_successor_preserves_prior_bytes_after_publisher_upgrade(saved, tmp_path, monkeypatch):
+@pytest.mark.parametrize("use_published_manifest", [False, True])
+def test_successor_preserves_prior_bytes_after_publisher_upgrade(
+    saved, tmp_path, monkeypatch, use_published_manifest
+):
     original = _snapshot(saved)
     base_verdict = verify_run(saved).manifest["verdict"]
     first = tmp_path / "first"
     second = tmp_path / "second"
     make_receipt(first, saved, "dot", "first-review", "PASS")
-    make_receipt(second, saved, "claude", "second-review", "ADVISORY")
     r2 = tmp_path / "r2"
     r3 = tmp_path / "r3"
     compose(saved, r2, [first], revision=2, submission_workflow=WORKFLOW_URL)
     prior = _snapshot(r2)
+    reviewed = r2 if use_published_manifest else saved
+    make_receipt(second, reviewed, "claude", "second-review", "ADVISORY")
+    unrelated = tmp_path / "unrelated"
+    unrelated.mkdir()
+    (unrelated / "run.json").write_bytes((r2 / "run.json").read_bytes() + b" ")
+    bad = tmp_path / "bad"
+    make_receipt(
+        bad, unrelated, "claude", "wrong-manifest", "ADVISORY", run_id=verify_run(saved).id
+    )
+    with pytest.raises(ValueError, match="does not match the reviewed run.json"):
+        compose(saved, r3, [bad], revision=3, previous_run=r2, submission_workflow=WORKFLOW_URL)
+    assert not r3.exists()
     monkeypatch.setattr("livingproof_evaluator_mcp.report_reviews.version", lambda _: "99.0.0")
     compose(saved, r3, [second], revision=3, previous_run=r2, submission_workflow=WORKFLOW_URL)
 
@@ -308,3 +322,16 @@ def test_successor_preserves_prior_bytes_after_publisher_upgrade(saved, tmp_path
     for path, content in prior.items():
         if path.name != "run.json":
             assert (r3 / path).read_bytes() == content
+
+    result_folder = r3 / "evaluators" / successor.manifest["evaluators"][-1]["id"]
+    result = json.loads((result_folder / "result.json").read_bytes())
+    receipt = json.loads((result_folder / "output" / "human-review.json").read_bytes())
+    reviewed_bytes = (reviewed / "run.json").read_bytes()
+    assert receipt["review"]["run_sha256"] == sha256(reviewed_bytes).hexdigest()
+    reviewed_path = result_folder / "output" / "reviewed-run.json"
+    if use_published_manifest:
+        assert reviewed_path.read_bytes() == reviewed_bytes
+        assert result["inputs"][-1]["sha256"] == sha256(reviewed_bytes).hexdigest()
+        assert result["inputs"][-1]["role"] == "reviewed-run"
+    else:
+        assert not reviewed_path.exists()
