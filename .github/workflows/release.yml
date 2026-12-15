@@ -19,7 +19,7 @@ jobs:
     if: >-
       !cancelled() && needs.verify.result == 'success' &&
       github.event_name == 'push' && github.ref == 'refs/heads/main'
-    uses: Living-Proof-Labs/livingproof/.github/workflows/system-test.yml@817d9df55dacd5349dfd793e3aac738a6224362d # v17.0.1
+    uses: Living-Proof-Labs/livingproof/.github/workflows/system-test.yml@2b3373afe2d99397305f2a06b415bab43f029488 # v17.0.3
     permissions:
       contents: read
       actions: read
@@ -47,7 +47,7 @@ jobs:
       vars.RELEASES_ENABLED != 'false' && needs.verify.result == 'success'
     permissions:
       contents: write
-    uses: Living-Proof-Labs/release-action/.github/workflows/semantic-release.yml@d344c3ab5fd51db5529dde3e2f69bbc07a660320 # v1.5.0
+    uses: Living-Proof-Labs/release-action/.github/workflows/semantic-release.yml@13178d2651b69ddebf3ce31b67a08ba0a00e8442 # v1.5.6
     with:
       draft-release: true
   package:
@@ -73,7 +73,7 @@ jobs:
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
       - name: Build tagged wheel, source archive and checksums
         id: package
-        uses: Living-Proof-Labs/pypi-action/.github/actions/package-python@308f1e5f4990069a4646dcc663a07b7f84f59241 # v1.3.0
+        uses: Living-Proof-Labs/pypi-action/.github/actions/package-python@5aa1bb9fed6832865728f2cb8bdd2824d6df99c9 # v1.3.1
         with:
           smoke-import: livingproof_evaluator_mcp.cli
       - name: Require the exact release version
@@ -111,7 +111,7 @@ jobs:
         working-directory: dist
         run: sha256sum --strict -c SHA256SUMS
       - name: Attach assets and publish the draft
-        uses: Living-Proof-Labs/release-action/.github/actions/publish-draft-release@d344c3ab5fd51db5529dde3e2f69bbc07a660320 # v1.5.0
+        uses: Living-Proof-Labs/release-action/.github/actions/publish-draft-release@13178d2651b69ddebf3ce31b67a08ba0a00e8442 # v1.5.6
         with:
           asset-policy: strict
           tag: ${{ needs.release.outputs.git-tag }}
@@ -142,7 +142,7 @@ jobs:
       group: mcp-pypi-queue-${{ github.sha }}
       cancel-in-progress: false
     steps:
-      - uses: Living-Proof-Labs/pypi-action/.github/actions/dispatch-pypi@308f1e5f4990069a4646dcc663a07b7f84f59241 # v1.3.0
+      - uses: Living-Proof-Labs/pypi-action/.github/actions/dispatch-pypi@5aa1bb9fed6832865728f2cb8bdd2824d6df99c9 # v1.3.1
         with:
           tag: ${{ needs.release.outputs.git-tag }}
           source-sha: ${{ github.sha }}
@@ -188,7 +188,7 @@ jobs:
           merge-multiple: true
           path: ${{ runner.temp }}/mcp-system-test
       - id: build
-        uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/build-manual@acda39833d340edaecb564a704fdf7883b043924 # v2.1.0
+        uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/build-manual@c7b79cc828e2a4745c448ab765589e02f8d8a821 # v2.1.1
         env:
           MCP_PREVIEW_REPORT: ${{ steps.system-test-report.outcome == 'success' && format('{0}/mcp-system-test', runner.temp) || '' }}
         with:
@@ -287,7 +287,7 @@ jobs:
           tar -xf "$NAME_READBACK/artifact.tar" -C "$RUNNER_TEMP/release-manual"
           test -f "$RUNNER_TEMP/release-manual/index.html"
       - name: Assemble the release manual with open PR previews
-        uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/publish-pr-previews@957eb07438901aeac4cdb861ba7da947f29f245c # v2.0.0
+        uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/publish-pr-previews@c7b79cc828e2a4745c448ab765589e02f8d8a821 # v2.1.1
         with:
           main-dir: ${{ runner.temp }}/release-manual
           preview-workflow: manual.yml
