@@ -3,12 +3,8 @@
   "use strict";
   const protocol = "livingproof-view/1";
   const panel = document.getElementById("view");
-  const chatgpt = document.getElementById("chatgpt");
-  const claude = document.getElementById("claude");
-  const grok = document.getElementById("grok");
-  const antigravity = document.getElementById("antigravity");
-  const providers = [chatgpt, claude, grok, antigravity];
-  const copyPanel = document.getElementById("antigravity-copy");
+  const dot = document.getElementById("dot");
+  const copyPanel = document.getElementById("prompt-copy");
   const promptField = document.getElementById("review-prompt");
   const copyButton = document.getElementById("copy-prompt");
   const copyStatus = document.getElementById("copy-status");
@@ -18,10 +14,8 @@
   let offeredRunUrl;
 
   function setLaunch(sharedUrl) {
-    for (const link of providers) {
-      link.removeAttribute("href");
-      link.setAttribute("aria-disabled", "true");
-    }
+    dot.removeAttribute("href");
+    dot.setAttribute("aria-disabled", "true");
     copyPanel.hidden = true;
     promptField.value = "";
     copyStatus.textContent = "";
@@ -47,28 +41,19 @@
     if (opened.pathname !== root + "run/" + run + "/" && !matchingIndex) return;
     const reviewUrl = report;
     const prompt = "Help me evaluate this robot run: " + reviewUrl.href;
-    for (const [link, address] of [
-      [chatgpt, "https://chatgpt.com/"],
-      [claude, "https://claude.ai/new"],
-      [grok, "https://grok.com/"],
-    ]) {
-      const chat = new URL(address);
-      chat.searchParams.set("q", prompt);
-      link.href = chat.href;
-    }
-    antigravity.href = "https://antigravity.google.com/remote/";
+    const chat = new URL("https://chatgpt.com/dots");
+    chat.searchParams.set("q", prompt);
+    dot.href = chat.href;
     promptField.value = prompt;
     copyPanel.hidden = false;
-    for (const link of providers) link.removeAttribute("aria-disabled");
+    dot.removeAttribute("aria-disabled");
     unavailable.hidden = true;
   }
 
-  for (const link of providers) {
-    link.addEventListener("click", (event) => {
-      event.preventDefault();
-      if (link.hasAttribute("href")) send("open", { url: link.href });
-    });
-  }
+  dot.addEventListener("click", (event) => {
+    event.preventDefault();
+    if (dot.hasAttribute("href")) send("open", { url: dot.href });
+  });
 
   copyButton.addEventListener("click", async (event) => {
     if (!event.isTrusted || copyPanel.hidden || !promptField.value) return;
@@ -92,7 +77,7 @@
     if (promptField.value !== prompt || copyPanel.hidden) return;
     if (copied) copyButton.focus();
     copyStatus.textContent = copied
-      ? "Copied. Paste it into Antigravity Remote."
+      ? "Copied. Paste it into your Dot."
       : "Automatic copy is unavailable. Copy the selected prompt.";
   });
 

@@ -43,12 +43,12 @@ Leave the original run verdict unchanged.
 
 Reviewing evidence and drafting a verdict do not require a GitHub connection.
 
-- **ChatGPT:** Enable the Actions app or custom connector approved for the
+- **Your Dot (ChatGPT):** Enable the Actions app or custom connector approved for the
   receiving repository, sign in as the reviewer, and select it in this chat.
   Aaron's [Testing MCP Actions - Personal app](https://chatgpt.com/plugins/plugin_asdk_app_6b1b5cd91edc81919752e5c4bc8253f9)
   is only available to Aaron and only usable if authorized for the destination.
   Its install page is not an MCP server URL.
-- **Grok:** Connect GitHub if needed and verify the account. Check for the
+- **Grok (free tier is not supported for evaluations):** Connect GitHub if needed and verify the account. Check for the
   workflow listing and dispatch tools in this chat; names may be prefixed.
 - **Antigravity Remote:** Verify the signed-in identity with `gh api user` and
   inspect the workflow with `gh workflow view submit-review.yml --repo OWNER/REPO`.
