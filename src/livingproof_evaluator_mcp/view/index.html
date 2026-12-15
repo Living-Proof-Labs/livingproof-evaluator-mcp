@@ -13,7 +13,7 @@
   <p>Open your Dot in ChatGPT to review this run. Starting a conversation does not submit an evaluation.</p>
   <section id="launch" aria-label="Review with Dot">
     <div class="providers">
-      <a id="dot" role="link" aria-disabled="true" target="_blank" rel="noopener noreferrer">Evaluate with your Dot</a>
+      <a id="dot" hidden target="_blank" rel="noopener noreferrer">Evaluate with your Dot</a>
     </div>
     <div id="prompt-copy" hidden>
       <label for="review-prompt">Review prompt for your Dot</label>
@@ -23,7 +23,7 @@
     </div>
   </section>
   <p class="muted">The versioned review instructions are listed under Files.</p>
-  <p id="launch-unavailable" class="muted">No shareable URL has been configured for this run.</p>
+  <p id="launch-unavailable" class="muted" role="status">Waiting for the report to supply this run’s review link.</p>
 </main>
 <script src="view.js"></script>
 </body>
