@@ -63,7 +63,7 @@ def collect(repo, stage):
             for item in page["artifacts"]
             if not item["expired"]
             and item["name"].startswith(PREFIX)
-            and RUN_ID.fullmatch(item["name"][len(PREFIX):])
+            and RUN_ID.fullmatch(item["name"][len(PREFIX) :])
         ]
         for archive in archives:
             target = stage / archive
@@ -78,7 +78,7 @@ def assemble(stage, output):
     for archive in sorted(stage.iterdir()):
         if not archive.name.startswith(PREFIX):
             continue
-        run_id = archive.name[len(PREFIX):]
+        run_id = archive.name[len(PREFIX) :]
         folder = archive / run_id
         if not RUN_ID.fullmatch(run_id) or not (folder / "index.html").is_file():
             raise ValueError(f"Invalid report archive: {archive.name}")
