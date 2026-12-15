@@ -77,7 +77,7 @@ jobs:
     if: >-
       !cancelled() && needs.package-candidate.result == 'success' &&
       github.event_name == 'pull_request'
-    uses: Living-Proof-Labs/livingproof/.github/workflows/system-test.yml@36f601c4c80883d779a66ecb69d7a8bbabd451dc # v16.2.0
+    uses: Living-Proof-Labs/livingproof/.github/workflows/system-test.yml@817d9df55dacd5349dfd793e3aac738a6224362d # v17.0.1
     permissions:
       contents: read
       actions: read
@@ -85,6 +85,7 @@ jobs:
       # An absent output must fail artifact lookup, not run the baseline.
       candidate-artifact: ${{ needs.package-candidate.outputs.artifact-name || 'missing-required-mcp-candidate-wheel' }}
       summary-label: MCP candidate compatibility (shared mocks only)
+      image-ref: ghcr.io/living-proof-labs/livingproof@sha256:4c45872a964f720c218b27c7e9a482bc847d634ad19e672f9ebf49d094bbedca # v17.0.1 root
       artifact-prefix: mcp-candidate
   human-review-preview:
     name: MCP human evaluation preview (not required)
