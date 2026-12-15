@@ -98,7 +98,7 @@ def assemble(stage, output):
     )
     body = f"<ul>{items}</ul>" if items else "<p>No G1 hallway runs published yet.</p>"
     (output / "index.html").write_text(
-        "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\">"
+        '<!doctype html><html lang="en"><meta charset="utf-8">'
         "<title>G1 MuJoCo hallway history</title><main>"
         "<h1>G1 MuJoCo hallway history</h1>"
         "<p>Runs are generated on demand. The most recent retained runs appear below.</p>"
