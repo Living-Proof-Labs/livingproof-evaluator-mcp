@@ -38,7 +38,17 @@
     // Older Reporter versions mount the selected run's evaluator without setting
     // a hash on single-run reports. The file response is scoped to that frame.
     const matchingIndex = reportIndex && (!opened.hash || selected === run);
-    if (opened.pathname !== root + "run/" + run + "/" && !matchingIndex) return;
+    // A G1 comparison embeds a standalone offer for the selected saved run.
+    // Permit only its sibling comparison page and only with that exact run selected.
+    const standaloneSuffix = run + "/";
+    const compareRoot = root.endsWith("/g1-hallway/" + standaloneSuffix)
+      ? root.slice(0, -standaloneSuffix.length) + "compare/"
+      : null;
+    const matchingComparison = compareRoot && selected === run &&
+      [compareRoot, compareRoot + "index.html"].includes(opened.pathname);
+    if (opened.pathname !== root + "run/" + run + "/" && !matchingIndex && !matchingComparison) {
+      return;
+    }
     const reviewUrl = report;
     const prompt = "Help me evaluate this robot run: " + reviewUrl.href;
     const chat = new URL("https://chatgpt.com/dots");
