@@ -53,8 +53,6 @@ jobs:
         with:
           persist-credentials: false
       - name: Accept an authorized review
-        env:
-          LIVINGPROOF_REVIEWER_IDS: ${{ vars.LIVINGPROOF_REVIEWER_IDS }}
         run: python3 src/livingproof_evaluator_mcp/submit_review.py
       - name: Retain the submitted payload
         if: ${{ !inputs.dry_run }}
