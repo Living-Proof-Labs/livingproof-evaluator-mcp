@@ -84,8 +84,8 @@ jobs:
           uv venv --python 3.12 "$RUNNER_TEMP/mcp-preview-venv"
           preview_python="$RUNNER_TEMP/mcp-preview-venv/bin/python"
           results_version=$(.venv/bin/python -c 'from importlib.metadata import version; print(version("livingproof-results"))')
-          # Reporter 3.38 supports package views and the current Results v2 preview.
-          uv pip install --python "$preview_python" 'livingproof-reporter==3.38.0' \
+          # Reporter 5 reads Results 4 and discovers views from installed evaluator packages.
+          uv pip install --python "$preview_python" 'livingproof-reporter==5.0.0' \
             "livingproof-results==$results_version" "${wheels[0]}"
           workflow=
           if [[ -n "$REPORT_ROOT" ]]; then

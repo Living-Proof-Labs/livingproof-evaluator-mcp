@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from hashlib import sha256
 from pathlib import Path
 
-FIXTURE = {"format": "livingproof-mcp-offline-fixture/1"}
+FIXTURE = {"format": "livingproof-hallway-evidence/2.0.0", "id": "mcp-offline-fixture"}
 TITLE = "Offline MCP fixture"
 ICON = (
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">'
