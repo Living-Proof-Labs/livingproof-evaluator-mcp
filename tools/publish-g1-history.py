@@ -10,7 +10,13 @@ from html import escape
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-RUN_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
+from livingproof_results import select_latest_snapshot
+
+from livingproof_evaluator_mcp.g1_reviews import Store, candidates, snapshot
+
+RUN_ID = re.compile(
+    r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
+)
 PREFIX = "g1-hallway-site-"
 HISTORY_LIMIT = 20
 
@@ -20,7 +26,9 @@ def gh(*args):
 
 
 def collect(repo, stage):
-    workflows = json.loads(gh("api", f"repos/{repo}/actions/workflows", "--paginate", "--slurp"))
+    workflows = json.loads(
+        gh("api", f"repos/{repo}/actions/workflows", "--paginate", "--slurp")
+    )
     workflow = next(
         (
             flow["id"]
@@ -55,7 +63,12 @@ def collect(repo, stage):
     for run in runs:
         run_id = str(run["databaseId"])
         pages = json.loads(
-            gh("api", f"repos/{repo}/actions/runs/{run_id}/artifacts", "--paginate", "--slurp")
+            gh(
+                "api",
+                f"repos/{repo}/actions/runs/{run_id}/artifacts",
+                "--paginate",
+                "--slurp",
+            )
         )
         archives = [
             item["name"]
@@ -69,7 +82,48 @@ def collect(repo, stage):
             target = stage / archive
             if target.exists():
                 raise ValueError(f"Duplicate report archive: {archive}")
-            gh("run", "download", run_id, "--repo", repo, "--name", archive, "--dir", str(target))
+            gh(
+                "run",
+                "download",
+                run_id,
+                "--repo",
+                repo,
+                "--name",
+                archive,
+                "--dir",
+                str(target),
+            )
+
+
+def overlay_reviews(repo, stage):
+    originals = tuple(stage.iterdir())
+    if not originals:
+        return
+    store = Store(repo)
+    artifacts = list(store.artifacts())
+    for archive in originals:
+        run_id = archive.name.removeprefix(PREFIX)
+        target = archive / run_id
+        baseline = snapshot(target / "runs" / run_id)
+        choices = [(baseline, target)]
+        for rank, _, site in candidates(store, run_id, artifacts):
+            if rank == 1:
+                continue
+            with TemporaryDirectory() as directory:
+                folder = Path(directory) / "report"
+                store.fetch(site, folder)
+                candidate = folder / run_id
+                state = snapshot(candidate / "runs" / run_id)
+                if state.revision != rank or state.run_id != run_id:
+                    raise ValueError("The reviewed report does not match its revision.")
+                retained = archive / f"r{rank}-{site['id']}"
+                shutil.copytree(candidate, retained)
+                choices.append((state, retained))
+        latest = select_latest_snapshot(run_id, (state for state, _ in choices))
+        if latest != baseline:
+            saved = next(path for state, path in choices if state == latest)
+            shutil.rmtree(target)
+            saved.rename(target)
 
 
 def render_report(selected, output):
@@ -111,7 +165,9 @@ def assemble(stage, output, *, renderer=None):
     comparison = ""
     if renderer is not None and selected:
         renderer(selected, output / "compare")
-        comparison = '<p><a href="compare/">Open Reporter history and comparison</a></p>'
+        comparison = (
+            '<p><a href="compare/">Open Reporter history and comparison</a></p>'
+        )
 
     items = "\n".join(
         f'<li><a href="{run_id}/">{escape(date)} · {escape(verdict)} · {run_id}</a></li>'
@@ -136,6 +192,7 @@ def main():
     with TemporaryDirectory() as directory:
         staging = Path(directory)
         collect(args.repo, staging)
+        overlay_reviews(args.repo, staging)
         assemble(staging, args.site / "reports" / "g1-hallway", renderer=render_report)
 
 

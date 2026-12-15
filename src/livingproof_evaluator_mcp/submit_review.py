@@ -25,12 +25,15 @@ FIELDS = frozenset({"run_id", "run_sha256", "request_id", "verdict", "rationale"
 BUNDLE_FIELD = "review_bundle"
 CLIENT_FIELD = "assisting_client"
 CLIENTS = {
+    "dot": "Dot",
     "chatgpt": "ChatGPT",
     "claude": "Claude",
     "grok": "Grok",
     "antigravity": "Antigravity Remote",
 }
-RUN_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
+RUN_ID = re.compile(
+    r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}"
+)
 REQUEST_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
 
 
@@ -39,7 +42,9 @@ def _validate_payload(event):
     inputs = event.get("inputs") if isinstance(event, dict) else None
     if (
         not isinstance(inputs, dict)
-        or not FIELDS <= inputs.keys() <= FIELDS | {BUNDLE_FIELD, CLIENT_FIELD, "dry_run"}
+        or not FIELDS
+        <= inputs.keys()
+        <= FIELDS | {BUNDLE_FIELD, CLIENT_FIELD, "dry_run"}
         or any(not isinstance(value, str) for value in inputs.values())
     ):
         raise ValueError(
@@ -49,20 +54,26 @@ def _validate_payload(event):
     if not RUN_ID.fullmatch(inputs["run_id"]):
         raise ValueError("Use the lowercase UUIDv7 run ID from the Results manifest.")
     if not REQUEST_ID.fullmatch(inputs["request_id"]):
-        raise ValueError("Use a request ID of 1–128 letters, numbers, or . _ : - characters.")
+        raise ValueError(
+            "Use a request ID of 1–128 letters, numbers, or . _ : - characters."
+        )
     if inputs["verdict"] not in VERDICTS:
         raise ValueError("Choose PASS, FAIL, or ADVISORY.")
     rationale = inputs["rationale"]
     if not (
         rationale.strip()
         and len(rationale) <= 2000
-        and all(character.isprintable() or character in "\r\n\t" for character in rationale)
+        and all(
+            character.isprintable() or character in "\r\n\t" for character in rationale
+        )
     ):
         raise ValueError("Provide a nonempty rationale of at most 2,000 characters.")
     if inputs.get(CLIENT_FIELD) not in (None, "", *CLIENTS):
         raise ValueError("Choose a supported assisting client or leave it blank.")
     return {
-        key: value for key, value in inputs.items() if key in FIELDS or key == "dry_run" or value
+        key: value
+        for key, value in inputs.items()
+        if key in FIELDS or key == "dry_run" or value
     }
 
 
@@ -93,7 +104,9 @@ def validated_review(event, *, allow_dry_run=False):
     payload = _validate_payload(event)
     mode = payload.get("dry_run", "false")
     if mode not in {"true", "false"} or (mode == "true" and not allow_dry_run):
-        raise ValueError("Use true or false for dry_run; dry runs are not accepted reviews.")
+        raise ValueError(
+            "Use true or false for dry_run; dry runs are not accepted reviews."
+        )
     if not DIGEST.fullmatch(payload["run_sha256"]):
         raise ValueError("Use the lowercase SHA-256 of the exact saved run.json bytes.")
     return payload
@@ -117,7 +130,9 @@ def receive(context, event, folder):
         or not ACCOUNT.fullmatch(actor)
         or actor != context.get("GITHUB_TRIGGERING_ACTOR")
     ):
-        raise ValueError("GitHub must identify the human account that dispatched this review.")
+        raise ValueError(
+            "GitHub must identify the human account that dispatched this review."
+        )
 
     payload = validated_review(event, allow_dry_run=True)
     if payload.get("dry_run") == "true":
@@ -134,7 +149,9 @@ def receive(context, event, folder):
         "actor": actor,
         "actor_id": actor_id,
         "accepted_at": datetime.now(UTC).isoformat(),
-        "payload_sha256": sha256((folder / "submitted-payload.json").read_bytes()).hexdigest(),
+        "payload_sha256": sha256(
+            (folder / "submitted-payload.json").read_bytes()
+        ).hexdigest(),
     }
     with (folder / "accepted-review.json").open("x", encoding="utf-8") as handle:
         json.dump(metadata, handle, indent=2)
@@ -151,7 +168,9 @@ def main():
     if accepted:
         print("Recorded the review submission. The saved run was not changed.")
     else:
-        print("Dry run passed authorization and payload validation. No review was recorded.")
+        print(
+            "Dry run passed authorization and payload validation. No review was recorded."
+        )
 
 
 if __name__ == "__main__":

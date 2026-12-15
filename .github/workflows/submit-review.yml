@@ -33,7 +33,7 @@ on:
         required: true
         type: string
       assisting_client:
-        description: "Optional assisting client: chatgpt, claude, grok, or antigravity."
+        description: "Optional assisting client: dot, chatgpt, claude, grok, or antigravity."
         required: false
         type: string
       review_bundle:
@@ -43,11 +43,16 @@ on:
 
 permissions:
   contents: read
+  actions: read
+
+concurrency:
+  group: mcp-review-${{ inputs.run_id }}
+  queue: max
 
 jobs:
   record:
     runs-on: ubuntu-24.04
-    timeout-minutes: 3
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -65,3 +70,34 @@ jobs:
             ${{ runner.temp }}/review-bundle/
           if-no-files-found: error
           retention-days: 14
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        if: ${{ !inputs.dry_run }}
+      - name: Resolve and compose the next G1 Results revision
+        id: revision
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          uv run --no-project --python 3.12 --with . \
+            --with livingproof-reporter==5.0.0 --with 'livingproof-results>4.1.2,<5' \
+            python -m livingproof_evaluator_mcp.g1_reviews \
+            --repo "$GITHUB_REPOSITORY" --receipt "$RUNNER_TEMP" \
+            --output "$RUNNER_TEMP/g1-reviewed" \
+            --public-root https://docs.livingprooflabs.com/livingproof-evaluator-mcp/reports/g1-hallway
+      - name: Save the verified successor Results
+        if: steps.revision.outputs.snapshot != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: livingproof-results-${{ steps.revision.outputs.snapshot }}
+          path: ${{ runner.temp }}/g1-reviewed/results
+          if-no-files-found: error
+          retention-days: 90
+      - name: Save the successor report for Pages
+        if: steps.revision.outputs.snapshot != ''
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: g1-hallway-site-${{ steps.revision.outputs.snapshot }}
+          path: ${{ runner.temp }}/g1-reviewed/site
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 90
