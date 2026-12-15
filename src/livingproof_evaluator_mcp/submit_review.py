@@ -104,7 +104,6 @@ def receive(context, event, folder):
     workflow_run_id = context.get("GITHUB_RUN_ID", "")
     actor = context.get("GITHUB_ACTOR", "")
     actor_id = context.get("GITHUB_ACTOR_ID", "")
-    allowed = context.get("LIVINGPROOF_REVIEWER_IDS", "").split()
     if (
         context.get("GITHUB_EVENT_NAME") != "workflow_dispatch"
         or context.get("GITHUB_RUN_ATTEMPT") != "1"
@@ -114,13 +113,11 @@ def receive(context, event, folder):
     ):
         raise ValueError("Use the first dispatch attempt of submit-review.yml on main.")
     if (
-        not allowed
-        or not all(ID.fullmatch(item) for item in allowed)
-        or actor_id not in allowed
+        not ID.fullmatch(actor_id)
         or not ACCOUNT.fullmatch(actor)
         or actor != context.get("GITHUB_TRIGGERING_ACTOR")
     ):
-        raise ValueError("The dispatch must come from a configured GitHub reviewer.")
+        raise ValueError("GitHub must identify the human account that dispatched this review.")
 
     payload = validated_review(event, allow_dry_run=True)
     if payload.get("dry_run") == "true":
