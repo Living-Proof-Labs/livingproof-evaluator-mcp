@@ -5,6 +5,7 @@ import json
 import zipfile
 from hashlib import sha256
 from importlib.metadata import entry_points
+from pathlib import Path
 
 import pytest
 from click.testing import CliRunner
@@ -105,7 +106,13 @@ def test_offer_is_available_without_any_pending_review(saved, tmp_path):
     assert json.loads((result / "evaluators/ai-agent/output/offer.json").read_text()) == {
         "run_url": None
     }
-    _result_schema().validate(json.loads((result / "evaluators/ai-agent/result.json").read_text()))
+    offer_result = json.loads((result / "evaluators/ai-agent/result.json").read_text())
+    _result_schema().validate(offer_result)
+    details = offer_result["descriptor"]["details_copy"]
+    assert details.startswith("Required before submitting: read review-instructions-v3.md")
+    assert "inspect the MCAP directly" in details
+    assert "exact review to the user for explicit approval" in details
+    assert offer_result["descriptor"]["facts"][0]["label"] == "Review guide"
 
 
 def test_multiple_reviews_appear_as_separate_nongrading_results(saved, tmp_path):
@@ -335,3 +342,18 @@ def test_successor_preserves_prior_bytes_after_publisher_upgrade(
         assert result["inputs"][-1]["role"] == "reviewed-run"
     else:
         assert not reviewed_path.exists()
+
+
+def test_dispatch_inputs_expose_review_prerequisites():
+    workflow = Path(__file__).resolve().parents[1] / ".github/workflows/submit-review.yml"
+    inputs = (
+        workflow.read_text(encoding="utf-8")
+        .split("    inputs:", 1)[1]
+        .split("\npermissions:", 1)[0]
+    )
+    verdict = inputs.split("      verdict:", 1)[1].split("      rationale:", 1)[0]
+    rationale = inputs.split("      rationale:", 1)[1].split("      assisting_client:", 1)[0]
+    assert "review-instructions-v3.md" in verdict
+    assert "decode MCAP when required" in verdict
+    assert "exact review payload and mode" in rationale
+    assert "approval before dispatching" in rationale

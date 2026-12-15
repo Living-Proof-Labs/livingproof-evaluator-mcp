@@ -313,9 +313,12 @@ def compose(
                     OFFER,
                     "AI Agent",
                     "Evaluate this saved run with an AI assistant.",
-                    "Open the review instructions to discuss the evidence and decide whether to submit.",
+                    f"Required before submitting: read {GUIDE}, decode and inspect the MCAP "
+                    "directly when it is primary evidence, and show the exact review to the "
+                    "user for explicit approval.",
                     manifest["started_at"],
                     source_digest,
+                    (("Review guide", f"Open Files → {GUIDE} for evidence and approval steps."),),
                 ),
                 {
                     GUIDE: instructions,
