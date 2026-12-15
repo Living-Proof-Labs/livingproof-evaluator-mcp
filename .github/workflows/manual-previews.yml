@@ -1,25 +1,68 @@
 # SPDX-License-Identifier: Apache-2.0
 name: Publish manual PR previews
-# Publishes the latest release's manual plus open same-repository PR previews.
-# Pull-request runs never build or replace main's content. A closed PR reaches this
-# workflow through the Repository manual workflow's closed run (which skips).
+
 on:
   workflow_run:
-    workflows: [Repository manual]
+    workflows: [Repository manual, G1 MuJoCo hallway]
     types: [completed]
+
 permissions:
   contents: read
   actions: read
-  pages: write
-  id-token: write
+
 jobs:
   publish:
-    # Only same-repository pull-request runs: merge-queue runs have no preview, and a
-    # fork PR's run must not wake a deploy.
+    # Accept preview refreshes from same-repo PRs and reports from successful manual main runs.
     if: >-
-      github.event.workflow_run.event == 'pull_request' &&
-      github.event.workflow_run.head_repository.full_name == github.repository
-    uses: Living-Proof-Labs/living-proof-labs.github.io/.github/workflows/publish-pr-previews.yml@acda39833d340edaecb564a704fdf7883b043924 # v2.1.0
-    with:
-      preview-workflow: manual.yml
-      release-workflow: release.yml
+      github.repository == 'Living-Proof-Labs/livingproof-evaluator-mcp' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      ((github.event.workflow_run.name == 'Repository manual' &&
+        github.event.workflow_run.event == 'pull_request') ||
+       (github.event.workflow_run.name == 'G1 MuJoCo hallway' &&
+        github.event.workflow_run.event == 'workflow_dispatch' &&
+        github.event.workflow_run.head_branch == 'main' &&
+        github.event.workflow_run.conclusion == 'success'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    concurrency:
+      group: repository-manual-pages
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      actions: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: refs/heads/main
+          persist-credentials: false
+      - name: Find the latest published release
+        id: release
+        uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/resolve-latest-release@acda39833d340edaecb564a704fdf7883b043924 # v2.1.0
+      - name: Assemble the released manual and open PR previews
+        uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/publish-pr-previews@acda39833d340edaecb564a704fdf7883b043924 # v2.1.0
+        with:
+          preview-workflow: manual.yml
+          release-workflow: release.yml
+          release-tag: ${{ steps.release.outputs.tag }}
+          release-commit: ${{ steps.release.outputs.commit }}
+          output-dir: ${{ runner.temp }}/combined-site
+      - name: Add the retained G1 hallway reports
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/publish-g1-history.py --repo "$GITHUB_REPOSITORY" --site "$RUNNER_TEMP/combined-site"
+      - name: Upload the manual, previews, and G1 history
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          name: github-pages-with-g1
+          path: ${{ runner.temp }}/combined-site
+          include-hidden-files: true
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5
+        with:
+          artifact_name: github-pages-with-g1

@@ -55,12 +55,13 @@ def build(
     *,
     public_report_root: str = "",
     submission_workflow: str = "",
+    allow_any_verdict: bool = False,
 ) -> None:
     (run_id,) = run_ids(source)
     saved = source / "runs" / run_id
     original = verify_run(saved)
     manifest = (saved / "run.json").read_bytes()
-    if original.manifest["verdict"] != "PASS":
+    if not allow_any_verdict and original.manifest["verdict"] != "PASS":
         raise ValueError("Expected the saved PASS case from the system test.")
     if output.exists() or output.resolve().is_relative_to(source.resolve()):
         raise ValueError("Use a new output directory outside the input report.")
@@ -108,12 +109,14 @@ def main() -> None:
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--public-report-root", default="")
     parser.add_argument("--submission-workflow", default="")
+    parser.add_argument("--allow-any-verdict", action="store_true")
     args = parser.parse_args()
     build(
         args.report,
         args.output,
         public_report_root=args.public_report_root,
         submission_workflow=args.submission_workflow,
+        allow_any_verdict=args.allow_any_verdict,
     )
 
 
