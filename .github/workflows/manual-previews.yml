@@ -3,7 +3,7 @@ name: Publish manual PR previews
 
 on:
   workflow_run:
-    workflows: [Repository manual, G1 MuJoCo hallway]
+    workflows: [Repository manual, G1 MuJoCo hallway, Receive a human evaluation]
     types: [completed]
 
 permissions:
@@ -18,7 +18,8 @@ jobs:
       github.event.workflow_run.head_repository.full_name == github.repository &&
       ((github.event.workflow_run.name == 'Repository manual' &&
         github.event.workflow_run.event == 'pull_request') ||
-       (github.event.workflow_run.name == 'G1 MuJoCo hallway' &&
+       ((github.event.workflow_run.name == 'G1 MuJoCo hallway' ||
+         github.event.workflow_run.name == 'Receive a human evaluation') &&
         github.event.workflow_run.event == 'workflow_dispatch' &&
         github.event.workflow_run.head_branch == 'main' &&
         github.event.workflow_run.conclusion == 'success'))
@@ -57,7 +58,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           uv run --no-project --python 3.12 --with . \
-            --with livingproof-reporter==5.0.0 --with livingproof-results==4.1.1 \
+            --with livingproof-reporter==5.0.0 --with 'livingproof-results>=4.2.0,<5' \
             python tools/publish-g1-history.py \
             --repo "$GITHUB_REPOSITORY" --site "$RUNNER_TEMP/combined-site"
       - name: Upload the manual, previews, and G1 history

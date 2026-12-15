@@ -152,9 +152,18 @@ def _record(stage, manifest, evaluator_id, result, output, verdict="INCONCLUSIVE
     payloads = {result_path: (json.dumps(result, indent=2) + "\n").encode()}
     payloads.update({prefix + "output/" + str(path): data for path, data in output.items()})
     titles = {
-        GUIDE: ("Review instructions", "How to review this run and approve an exact submission."),
-        "offer.json": ("AI review options", "The public run link used to open an AI review."),
-        "source-run.json": ("Original run manifest", "The saved run metadata before reviews."),
+        GUIDE: (
+            "Review instructions",
+            "How to review this run and approve an exact submission.",
+        ),
+        "offer.json": (
+            "AI review options",
+            "The public run link used to open an AI review.",
+        ),
+        "source-run.json": (
+            "Original run manifest",
+            "The saved run metadata before reviews.",
+        ),
         "human-review.json": (
             "Human review record",
             "The approved evaluation and reviewer identity.",
@@ -173,7 +182,8 @@ def _record(stage, manifest, evaluator_id, result, output, verdict="INCONCLUSIVE
         else:
             name = relative.removeprefix(prefix + "output/")
             title, description = titles.get(
-                name, (Path(name).name, "File submitted with the approved human evaluation.")
+                name,
+                (Path(name).name, "File submitted with the approved human evaluation."),
             )
         manifest["artifacts"].append(
             {
@@ -199,8 +209,44 @@ def _record(stage, manifest, evaluator_id, result, output, verdict="INCONCLUSIVE
     )
 
 
+def _snapshot_base(source, source_bytes, previous_run, revision):
+    if previous_run is None:
+        if revision not in (None, 2):
+            raise ValueError("The original run can only produce revision 2.")
+        return source
+    previous = Run(
+        previous_run,
+        json.loads(_manifest_bytes(previous_run / "run.json"), object_pairs_hook=_unique_object),
+    ).verify()
+    manifest = previous.manifest
+    prior_revision = manifest.get("revision", 1)
+    if (
+        revision is None
+        or prior_revision < 2
+        or revision != prior_revision + 1
+        or previous.id != source.id
+        or manifest["verdict"] != source.manifest["verdict"]
+        or manifest["artifacts"][: len(source.artifacts)] != source.manifest["artifacts"]
+        or manifest["evaluators"][: len(source.manifest["evaluators"])]
+        != source.manifest["evaluators"]
+        or previous.path(
+            previous.artifact(f"evaluators/{OFFER}/output/source-run.json")
+        ).read_bytes()
+        != source_bytes
+    ):
+        raise ValueError("The prior revision does not continue the same verified original run.")
+    return previous
+
+
 def compose(
-    run_folder: Path, output: Path, receipts=(), *, public_run_url=None, submission_workflow=None
+    run_folder: Path,
+    output: Path,
+    receipts=(),
+    *,
+    public_run_url=None,
+    submission_workflow=None,
+    revision=None,
+    previous_run=None,
 ):
     """Write a separate verified Results run for Reporter; never change the source."""
     if (
@@ -209,6 +255,10 @@ def compose(
         or output.resolve().is_relative_to(run_folder.resolve())
     ):
         raise ValueError("Choose a new output folder outside the saved run.")
+    if previous_run is not None and (
+        previous_run.is_symlink() or output.resolve().is_relative_to(previous_run.resolve())
+    ):
+        raise ValueError("Choose an output outside the prior revision.")
     if run_folder.is_symlink():
         raise ValueError("Use the saved run folder directly, not a symbolic link.")
     source_bytes = _manifest_bytes(run_folder / "run.json")
@@ -220,39 +270,52 @@ def compose(
         _read_receipt(folder, source.id, source_digest, submission_workflow) for folder in receipts
     ]
     request_ids = [payload["request_id"] for _, payload, _ in accepted]
+    if revision is not None and (
+        type(revision) is not int
+        or revision < 2
+        or len(accepted) != 1
+        or source.manifest.get("revision", 1) != 1
+    ):
+        raise ValueError(
+            "A successor needs an original run, an accepted review, and revision >= 2."
+        )
     if len(set(request_ids)) != len(request_ids):
         raise ValueError("Use exactly one accepted receipt per review request ID.")
     if any(entry["id"] == OFFER for entry in source.manifest["evaluators"]):
         raise ValueError("Use the original Results run, not a previously composed copy.")
 
+    base = _snapshot_base(source, source_bytes, previous_run, revision)
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output.parent) as tmp:
         stage = Path(tmp) / "run"
         stage.mkdir()
-        manifest = json.loads(json.dumps(source.manifest))
-        for artifact in source.artifacts:
+        manifest = json.loads(json.dumps(base.manifest))
+        if revision is not None:
+            manifest["revision"] = revision
+        for artifact in base.artifacts:
             target = stage / artifact.path
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source.path(artifact), target)
+            shutil.copyfile(base.path(artifact), target)
 
-        _record(
-            stage,
-            manifest,
-            OFFER,
-            _result(
+        if previous_run is None:
+            _record(
+                stage,
+                manifest,
                 OFFER,
-                "AI Agent",
-                "Evaluate this saved run with an AI assistant.",
-                "Open the review instructions to discuss the evidence and decide whether to submit.",
-                manifest["started_at"],
-                source_digest,
-            ),
-            {
-                GUIDE: instructions,
-                "offer.json": json.dumps({"run_url": share_url}).encode(),
-                "source-run.json": source_bytes,
-            },
-        )
+                _result(
+                    OFFER,
+                    "AI Agent",
+                    "Evaluate this saved run with an AI assistant.",
+                    "Open the review instructions to discuss the evidence and decide whether to submit.",
+                    manifest["started_at"],
+                    source_digest,
+                ),
+                {
+                    GUIDE: instructions,
+                    "offer.json": json.dumps({"run_url": share_url}).encode(),
+                    "source-run.json": source_bytes,
+                },
+            )
         for meta, payload, accepted_at in accepted:
             actor = meta["actor"]
             provider = CLIENTS.get(payload.get("assisting_client"), "Not recorded")
@@ -280,7 +343,7 @@ def compose(
                     accepted_at,
                     source_digest,
                     (
-                        ("Human reviewer", actor),
+                        ("GitHub submitter", actor),
                         ("Assisting client (reported)", provider),
                         ("Submitted verdict", payload["verdict"]),
                     ),

@@ -25,6 +25,7 @@ FIELDS = frozenset({"run_id", "run_sha256", "request_id", "verdict", "rationale"
 BUNDLE_FIELD = "review_bundle"
 CLIENT_FIELD = "assisting_client"
 CLIENTS = {
+    "dot": "Dot",
     "chatgpt": "ChatGPT",
     "claude": "Claude",
     "grok": "Grok",

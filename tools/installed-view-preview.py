@@ -24,6 +24,19 @@ def write_run_page(output: Path, run_id: str, verdict: str) -> None:
     files = output / "runs" / run_id / "evaluators" / "ai-agent" / "output"
     manifest = escape((files / "source-run.json").read_text(encoding="utf-8"))
     instructions = escape((files / "review-instructions-v3.md").read_text(encoding="utf-8"))
+    evaluations = []
+    manifest_path = output / "runs" / run_id / "run.json"
+    for entry in json.loads(manifest_path.read_bytes())["evaluators"]:
+        evaluator = entry["id"]
+        if not evaluator.startswith("human-review-"):
+            continue
+        relative = f"evaluators/{evaluator}/output/human-review.json"
+        record = json.loads((manifest_path.parent / relative).read_bytes())["review"]
+        evaluations.append(
+            f'<li><a href="{escape(folder + "/" + relative)}">{escape(entry["title"])}</a>'
+            f" · {escape(record['verdict'])}: {escape(record['rationale'])}</li>"
+        )
+    reviews = "<h2>Evaluations</h2><ul>" + "".join(evaluations) + "</ul>" if evaluations else ""
     page.write_text(
         f"""<!doctype html>
 <html lang="en">
@@ -38,6 +51,7 @@ def write_run_page(output: Path, run_id: str, verdict: str) -> None:
 <li><a href="{folder}/run.json">Report run manifest and file inventory</a></li>
 <li><a href="../../index.html#run={run_id}">Open interactive report</a></li>
 </ul>
+{reviews}
 <h2>Review instructions</h2>
 <pre>{instructions}</pre>
 <h2>Original run manifest</h2>
@@ -56,6 +70,10 @@ def build(
     public_report_root: str = "",
     submission_workflow: str = "",
     allow_any_verdict: bool = False,
+    receipts=(),
+    revision: int | None = None,
+    previous_run: Path | None = None,
+    results_output: Path | None = None,
 ) -> None:
     (run_id,) = run_ids(source)
     saved = source / "runs" / run_id
@@ -66,11 +84,14 @@ def build(
     if output.exists() or output.resolve().is_relative_to(source.resolve()):
         raise ValueError("Use a new output directory outside the input report.")
     with TemporaryDirectory() as directory:
-        stage = Path(directory)
+        stage = results_output or Path(directory)
         run_url = f"{public_report_root.rstrip('/')}/run/{run_id}/" if public_report_root else None
         compose(
             saved,
             stage / "runs" / run_id,
+            receipts,
+            revision=revision,
+            previous_run=previous_run,
             public_run_url=run_url,
             submission_workflow=submission_workflow or None,
         )
