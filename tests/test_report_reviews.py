@@ -278,3 +278,31 @@ def test_real_receipt_binds_review_to_workflow_and_manifest(saved, tmp_path):
         (out / "evaluators" / composed.manifest["evaluators"][-1]["id"] / "result.json").read_text()
     )
     assert result["descriptor"]["title"] == "reviewer + ChatGPT"
+
+
+def test_successor_rebuild_preserves_original_and_keeps_earlier_reviews(saved, tmp_path):
+    original = _snapshot(saved)
+    base_verdict = verify_run(saved).manifest["verdict"]
+    first = tmp_path / "first"
+    second = tmp_path / "second"
+    make_receipt(first, saved, "dot", "first-review", "PASS")
+    make_receipt(second, saved, "claude", "second-review", "ADVISORY")
+    r2 = tmp_path / "r2"
+    r3 = tmp_path / "r3"
+    compose(saved, r2, [first], revision=2, submission_workflow=WORKFLOW_URL)
+    prior = _snapshot(r2)
+    compose(saved, r3, [first, second], revision=3, submission_workflow=WORKFLOW_URL)
+
+    successor = verify_run(r3)
+    assert successor.manifest["revision"] == 3
+    assert successor.manifest["verdict"] == base_verdict
+    assert successor.id == verify_run(saved).id
+    assert [record["title"] for record in successor.manifest["evaluators"][-2:]] == [
+        "aroller + Dot",
+        "aroller + Claude",
+    ]
+    assert _snapshot(saved) == original
+    assert _snapshot(r2) == prior
+    for path, content in prior.items():
+        if path.name != "run.json":
+            assert (r3 / path).read_bytes() == content

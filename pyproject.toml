@@ -9,7 +9,7 @@ description = "Human-approved reviews of saved Living Proof runs."
 readme = "README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"
-dependencies = ["click>=8.1", "livingproof-results>=4,<5"]
+dependencies = ["click>=8.1", "livingproof-results>=4.2.0,<5"]
 
 [project.entry-points."livingproof.commands"]
 evaluator-mcp = "livingproof_evaluator_mcp.cli:evaluator_mcp"
