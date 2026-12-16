@@ -36,7 +36,7 @@ jobs:
           if-no-files-found: error
   release-candidate:
     if: github.event_name == 'pull_request' && github.base_ref == 'main'
-    uses: Living-Proof-Labs/release-action/.github/workflows/semantic-release-candidate.yml@dee1f78c4ef84079a13b8d10905a09272583dde4 # v1.5.11
+    uses: Living-Proof-Labs/release-action/.github/workflows/semantic-release-candidate.yml@fce74e5cd29c121df13dc85c1523131e5fa55f43 # v1.5.12
   package-candidate:
     needs: release-candidate
     if: >-
@@ -105,7 +105,7 @@ jobs:
     timeout-minutes: 5
     permissions: {}
     steps:
-      - uses: Living-Proof-Labs/release-action/.github/actions/verification-gate@dee1f78c4ef84079a13b8d10905a09272583dde4 # v1.5.11
+      - uses: Living-Proof-Labs/release-action/.github/actions/verification-gate@fce74e5cd29c121df13dc85c1523131e5fa55f43 # v1.5.12
         with:
           needs: ${{ toJSON(needs) }}
           required-jobs: verify, release-candidate, package-candidate
