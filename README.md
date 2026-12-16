@@ -9,7 +9,15 @@ workflow, approval step, and receipt.
 
 A robot trial should not have to wait for an external evaluator. Publish the first judgment from the deterministic checks, then let an authorized evaluator add a second opinion on the same run. Start with one recorded run and one external evaluator. Roboto is a candidate, not a dependency.
 
-## Run the G1 MuJoCo hallway
+## Run the mock verification workflow
+
+In GitHub Actions, choose **Verify and report**. It uses the same released
+Verify, Results, and Report actions as the customer workflow, with only a mock
+robot and simulator. It saves an initial Results snapshot and attaches the
+report built from that exact artifact. This is mock evidence, not a real robot
+evaluation. The mock report does not yet accept submitted reviews.
+
+## Run the existing G1 MuJoCo hallway demo
 
 In GitHub Actions, choose **G1 MuJoCo hallway → Run workflow** on `main`.
 It never runs on commit or push. It uses the pinned verification template trial,

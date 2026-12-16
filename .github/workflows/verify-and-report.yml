@@ -1,0 +1,95 @@
+# SPDX-License-Identifier: Apache-2.0
+name: Verify and report
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - .github/workflows/verify-and-report.yml
+
+permissions:
+  contents: read
+  actions: read
+
+env:
+  RUNTIME: ghcr.io/living-proof-labs/livingproof:17.0.8@sha256:88d5f62eda410df26340e8b7077a43c848c82e3e9fdca0ab0ff086af2b814023
+
+jobs:
+  verify:
+    name: Verify mock and save Results
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      run-id: ${{ steps.verify.outputs.run_id }}
+      artifact-id: ${{ steps.results.outputs.artifact-id }}
+    steps:
+      - name: Set up Living Proof
+        uses: Living-Proof-Labs/livingproof/.github/actions/system-test@bc90c336870ed4fa3c53bcab3d2bacb197b3f7d9 # v17.0.8
+        with:
+          step: setup-shim
+          image: ${{ env.RUNTIME }}
+
+      - name: Find the mock evaluator
+        id: evaluator
+        uses: Living-Proof-Labs/livingproof/.github/actions/system-test@bc90c336870ed4fa3c53bcab3d2bacb197b3f7d9 # v17.0.8
+        with:
+          step: check-image
+          image: ${{ env.RUNTIME }}
+
+      - name: Stage the mock configuration
+        id: trial
+        uses: Living-Proof-Labs/livingproof/.github/actions/system-test@bc90c336870ed4fa3c53bcab3d2bacb197b3f7d9 # v17.0.8
+        with:
+          step: stage-config
+
+      - name: Verify mock robot and simulator
+        id: verify
+        uses: Living-Proof-Labs/verify-action@102f9e2d66ff5210528dcda0886a0fe3478a77a5 # v1.5.4
+        with:
+          commit: ${{ github.event.pull_request.head.sha || github.sha }}
+          config: ${{ steps.trial.outputs.config-path }}
+          output: ${{ runner.temp }}/livingproof-results
+          evaluators: ${{ steps.evaluator.outputs.path }}
+          robot: mock
+          sim: mock
+
+      - name: Check the mock verdict and evidence
+        uses: Living-Proof-Labs/livingproof/.github/actions/system-test@bc90c336870ed4fa3c53bcab3d2bacb197b3f7d9 # v17.0.8
+        with:
+          step: verify-verdict
+          expected: PASS
+          verdict: ${{ steps.verify.outputs.verdict }}
+          run-id: ${{ steps.verify.outputs.run_id }}
+          run-json: ${{ steps.verify.outputs.run_json }}
+
+      - name: Save the original Results
+        id: results
+        uses: Living-Proof-Labs/livingproof-results-github-actions@03c10fb5911677023739d9c971dccd95fd84bec6 # v4.2.0
+        with:
+          source: ${{ runner.temp }}/livingproof-results
+          run-id: ${{ steps.verify.outputs.run_id }}
+          retention-days: 90
+
+  report:
+    name: Render the saved mock run
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Render the original Results
+        uses: Living-Proof-Labs/report-action@792e24a0c5c854f0088911b471751463031f3417 # v1.6.0
+        with:
+          target: ${{ github.repository }}#${{ needs.verify.outputs.artifact-id }}
+          image: ${{ env.RUNTIME }}
+          output: ${{ runner.temp }}/mock-report
+
+      - name: Check the report matches the original run
+        env:
+          RUN_ID: ${{ needs.verify.outputs.run-id }}
+        run: |
+          test -s "$RUNNER_TEMP/mock-report/index.html"
+          jq -e --arg id "$RUN_ID" \
+            '.id == $id and (.revision // 1) == 1 and .verdict == "PASS"' \
+            "$RUNNER_TEMP/mock-report/runs/$RUN_ID/run.json"
