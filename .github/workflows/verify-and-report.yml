@@ -157,6 +157,7 @@ jobs:
     timeout-minutes: 15
     env:
       RUN_ID: ${{ needs.verify.outputs.run-id }}
+      HISTORY_PROOF_PREFIX: mcp-synthetic-history-${{ github.run_id }}-${{ github.run_attempt }}-
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -173,13 +174,46 @@ jobs:
             --with livingproof-verifier==20.1.0 python tools/prove-mock-review-handoff.py \
             --original "$RUNNER_TEMP/proof-original/runs/$RUN_ID" \
             --output "$RUNNER_TEMP/proof"
+      - name: Save A's original under the isolated History proof prefix
+        id: original-history
+        uses: Living-Proof-Labs/livingproof-results-github-actions@a650ced9df35df91dadeee1f160346d73f5109de # v4.5.0
+        with:
+          source: ${{ runner.temp }}/proof-original
+          run-id: ${{ env.RUN_ID }}
+          artifact-name: ${{ env.HISTORY_PROOF_PREFIX }}a-r1
+          retention-days: 7
+      - name: Create a second mock run for the History proof
+        id: other-history
+        run: |
+          uv run --no-project --python 3.12 --with livingproof-results==4.4.0 python - <<'PY'
+          import os
+          from pathlib import Path
+
+          from livingproof_results import RunWriter, save_run
+
+          root = Path(os.environ["RUNNER_TEMP"])
+          writer = RunWriter(root / "history-other-run")
+          writer.add_evaluator("history-proof", title="Synthetic History fixture",
+                               version="1.0.0", verdict="PASS")
+          writer.finish(trial="mcp-history-second-mock", verdict="PASS")
+          save_run(root / "history-other-store", root / "history-other-run")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              print(f"run-id={writer.id}", file=out)
+          PY
+      - name: Save B's original under the isolated History proof prefix
+        uses: Living-Proof-Labs/livingproof-results-github-actions@a650ced9df35df91dadeee1f160346d73f5109de # v4.5.0
+        with:
+          source: ${{ runner.temp }}/history-other-store
+          run-id: ${{ steps.other-history.outputs.run-id }}
+          artifact-name: ${{ env.HISTORY_PROOF_PREFIX }}b-r1
+          retention-days: 7
       - name: Stage and save the synthetic proof
         id: result
-        uses: Living-Proof-Labs/livingproof-results-github-actions@006b8909ab30ecb3c421e851038db3187fe26369 # v4.2.2
+        uses: Living-Proof-Labs/livingproof-results-github-actions@a650ced9df35df91dadeee1f160346d73f5109de # v4.5.0
         with:
           source: ${{ runner.temp }}/proof/results
           run-id: ${{ env.RUN_ID }}
-          artifact-name: mcp-synthetic-proof-results-${{ github.run_id }}-${{ github.run_attempt }}
+          artifact-name: ${{ env.HISTORY_PROOF_PREFIX }}a-r3
           retention-days: 7
       - name: Render the exact synthetic proof artifact
         uses: Living-Proof-Labs/report-action@8fa280611d656ede4964623933c67635595180e0 # v1.8.0
@@ -198,3 +232,35 @@ jobs:
             "$RUNNER_TEMP/proof-report/runs/$RUN_ID/run.json"
           cmp "$RUNNER_TEMP/proof/results/runs/$RUN_ID/run.json" \
             "$RUNNER_TEMP/proof-report/runs/$RUN_ID/run.json"
+      - name: Verify that History keeps A's newest revision and B
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OTHER_RUN_ID: ${{ steps.other-history.outputs.run-id }}
+          ORIGINAL_ARTIFACT_ID: ${{ steps.original-history.outputs.artifact-id }}
+        run: |
+          WORKFLOW_FILE="${GITHUB_WORKFLOW_REF%%@*}"
+          WORKFLOW_FILE="${WORKFLOW_FILE##*/}"
+          HISTORY="$RUNNER_TEMP/history-proof-loaded"
+          ORIGINAL="$RUNNER_TEMP/history-proof-original"
+          load() {
+            uvx --from livingproof-results-github-actions==4.5.0 \
+              livingproof-results-github-actions load "$@"
+          }
+          if ! load "$GITHUB_REPOSITORY" --workflow "$WORKFLOW_FILE" \
+            --prefix "$HISTORY_PROOF_PREFIX" --include-pull-requests --limit 2 --output "$HISTORY"; then
+            # Artifact names can take a few seconds to appear after upload.
+            sleep 4
+            load "$GITHUB_REPOSITORY" --workflow "$WORKFLOW_FILE" \
+              --prefix "$HISTORY_PROOF_PREFIX" --include-pull-requests --limit 2 --output "$HISTORY"
+          fi
+          jq -e --arg a "$RUN_ID" --arg b "$OTHER_RUN_ID" '
+            .limit == 2 and .count == 2 and .more_available == false and
+            ([.runs[].id] | sort) == ([$a, $b] | sort)
+          ' "$HISTORY/index.json"
+          cmp "$RUNNER_TEMP/proof/results/runs/$RUN_ID/run.json" "$HISTORY/runs/$RUN_ID/run.json"
+          jq -e --arg b "$OTHER_RUN_ID" '.id == $b and (.revision // 1) == 1' \
+            "$HISTORY/runs/$OTHER_RUN_ID/run.json"
+
+          # The explicit artifact ID must still load A-r1, never the History winner.
+          load "$GITHUB_REPOSITORY#$ORIGINAL_ARTIFACT_ID" --output "$ORIGINAL"
+          cmp "$RUNNER_TEMP/proof-original/runs/$RUN_ID/run.json" "$ORIGINAL/runs/$RUN_ID/run.json"
