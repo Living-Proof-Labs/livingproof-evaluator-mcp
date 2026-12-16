@@ -69,8 +69,29 @@ jobs:
           persist-credentials: false
       - name: Accept an authorized review
         run: python3 src/livingproof_evaluator_mcp/submit_review.py
-      - name: Retain the submitted payload
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
         if: ${{ !inputs.dry_run }}
+      - name: Route the submission to its saved run
+        id: route
+        if: ${{ !inputs.dry_run }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          uv run --no-project --python 3.12 --with . --with livingproof-results==4.2.1 \
+            python -m livingproof_evaluator_mcp.review_handoff route \
+            --data "$RUNNER_TEMP" --work "$RUNNER_TEMP/mock-review-route"
+      - name: Hand the mock review to Verify and report
+        if: steps.route.outputs.mock == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: mock-review-handoff-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/submitted-payload.json
+            ${{ runner.temp }}/accepted-review.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Retain the legacy submitted payload
+        if: ${{ !inputs.dry_run && steps.route.outputs.mock != 'true' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: submitted-payload-${{ github.run_id }}
@@ -80,11 +101,9 @@ jobs:
             ${{ runner.temp }}/review-bundle/
           if-no-files-found: error
           retention-days: 14
-      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
-        if: ${{ !inputs.dry_run }}
       - name: Resolve and compose the next G1 Results revision
         id: revision
-        if: ${{ !inputs.dry_run }}
+        if: ${{ !inputs.dry_run && steps.route.outputs.mock != 'true' }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
