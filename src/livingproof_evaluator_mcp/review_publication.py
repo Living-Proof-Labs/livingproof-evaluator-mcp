@@ -7,7 +7,7 @@ import os
 import re
 import shutil
 import subprocess
-from hashlib import sha256
+from hashlib import file_digest, sha256
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -65,6 +65,11 @@ class Store:
                 check=True,
             )
         try:
+            if expected := artifact.get("digest"):
+                with archive.open("rb") as handle:
+                    actual = "sha256:" + file_digest(handle, "sha256").hexdigest()
+                if actual != expected:
+                    raise ValueError("Downloaded artifact does not match its GitHub digest.")
             with ZipFile(archive) as payload:
                 names = payload.namelist()
                 for info in payload.infolist():

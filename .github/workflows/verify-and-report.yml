@@ -8,6 +8,19 @@ on:
   pull_request:
     paths:
       - .github/workflows/verify-and-report.yml
+      - .github/workflows/submit-review.yml
+      - src/livingproof_evaluator_mcp/review_handoff.py
+      - tools/prove-mock-review-handoff.py
+  workflow_run:
+    workflows: [Receive a human evaluation]
+    types: [completed]
+    branches: [main]
+
+# Keep the lock through the report and the terminal producer status. A later
+# accepted review must not select r1 while an earlier r2 is still in flight.
+concurrency:
+  group: ${{ github.event_name == 'workflow_run' && 'mcp-mock-revision' || format('mcp-mock-run-{0}', github.run_id) }}
+  queue: max
 
 permissions:
   contents: read
@@ -18,6 +31,7 @@ env:
 
 jobs:
   verify:
+    if: github.event_name != 'workflow_run'
     name: Verify mock and save Results
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -72,24 +86,115 @@ jobs:
           run-id: ${{ steps.verify.outputs.run_id }}
           retention-days: 90
 
+  revision:
+    name: Update an existing mock run without rerunning Verify
+    if: github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      artifact-id: ${{ steps.results.outputs.artifact-id }}
+      run-id: ${{ steps.revision.outputs.run_id }}
+      revision: ${{ steps.revision.outputs.revision }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+      - name: Verify the receipt and compose the next Results revision
+        id: revision
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          uv run --no-project --python 3.12 --with . --with livingproof-results==4.2.1 \
+            --with livingproof-verifier==20.1.0 python -m livingproof_evaluator_mcp.review_handoff \
+            consume --data "$RUNNER_TEMP/reviewed-results" --work "$RUNNER_TEMP/review-handoff"
+      - name: Save the verified Results revision
+        id: results
+        if: steps.revision.outputs.snapshot != ''
+        uses: Living-Proof-Labs/livingproof-results-github-actions@006b8909ab30ecb3c421e851038db3187fe26369 # v4.2.2
+        with:
+          source: ${{ runner.temp }}/reviewed-results
+          run-id: ${{ steps.revision.outputs.run_id }}
+          artifact-name: livingproof-results-${{ steps.revision.outputs.snapshot }}
+          retention-days: 90
+
   report:
     name: Render the saved mock run
-    needs: verify
+    needs: [verify, revision]
+    if: >-
+      !cancelled() && (needs.verify.result == 'success' ||
+      (needs.revision.result == 'success' && needs.revision.outputs.artifact-id != ''))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - name: Render the original Results
+      - name: Render the exact saved Results artifact
         uses: Living-Proof-Labs/report-action@8fa280611d656ede4964623933c67635595180e0 # v1.8.0
         with:
-          target: ${{ github.repository }}#${{ needs.verify.outputs.artifact-id }}
+          target: ${{ github.repository }}#${{ needs.revision.outputs.artifact-id || needs.verify.outputs.artifact-id }}
           image: ${{ env.RUNTIME }}
           output: ${{ runner.temp }}/mock-report
+          artifact-name: mock-report-${{ needs.revision.outputs.run-id || needs.verify.outputs.run-id }}-r${{ needs.revision.outputs.revision || '1' }}
 
-      - name: Check the report matches the original run
+      - name: Check the report matches the saved revision
         env:
-          RUN_ID: ${{ needs.verify.outputs.run-id }}
+          RUN_ID: ${{ needs.revision.outputs.run-id || needs.verify.outputs.run-id }}
+          REVISION: ${{ needs.revision.outputs.revision || '1' }}
         run: |
           test -s "$RUNNER_TEMP/mock-report/index.html"
-          jq -e --arg id "$RUN_ID" \
-            '.id == $id and (.revision // 1) == 1 and .verdict == "PASS"' \
+          jq -e --arg id "$RUN_ID" --argjson revision "$REVISION" \
+            '.id == $id and (.revision // 1) == $revision and .verdict == "PASS"' \
             "$RUNNER_TEMP/mock-report/runs/$RUN_ID/run.json"
+          if (( REVISION > 1 )); then
+            jq -e 'any(.evaluators[]; .id | startswith("human-review-"))' \
+              "$RUNNER_TEMP/mock-report/runs/$RUN_ID/run.json"
+          fi
+
+  prove-review:
+    name: Prove synthetic revisions through the released actions
+    if: github.event_name == 'pull_request'
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      RUN_ID: ${{ needs.verify.outputs.run-id }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.verify.outputs.artifact-id }}
+          path: ${{ runner.temp }}/proof-original
+          merge-multiple: true
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+      - name: Prove two accepted receipts, replay and a bad digest without a rerun
+        run: |
+          uv run --no-project --python 3.12 --with . --with livingproof-results==4.2.1 \
+            --with livingproof-verifier==20.1.0 python tools/prove-mock-review-handoff.py \
+            --original "$RUNNER_TEMP/proof-original/runs/$RUN_ID" \
+            --output "$RUNNER_TEMP/proof"
+      - name: Stage and save the synthetic proof
+        id: result
+        uses: Living-Proof-Labs/livingproof-results-github-actions@006b8909ab30ecb3c421e851038db3187fe26369 # v4.2.2
+        with:
+          source: ${{ runner.temp }}/proof/results
+          run-id: ${{ env.RUN_ID }}
+          artifact-name: mcp-synthetic-proof-results-${{ github.run_id }}-${{ github.run_attempt }}
+          retention-days: 7
+      - name: Render the exact synthetic proof artifact
+        uses: Living-Proof-Labs/report-action@8fa280611d656ede4964623933c67635595180e0 # v1.8.0
+        with:
+          target: ${{ github.repository }}#${{ steps.result.outputs.artifact-id }}
+          image: ${{ env.RUNTIME }}
+          output: ${{ runner.temp }}/proof-report
+          artifact-name: mcp-synthetic-proof-report-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Check the rendered manifest and report index
+        run: |
+          test -s "$RUNNER_TEMP/proof-report/index.html"
+          jq -e --arg id "$RUN_ID" '
+            .id == $id and .revision == 3 and .verdict == "PASS" and
+            ([.evaluators[] | select(.id | startswith("human-review-"))] |
+             length == 2 and all(.grading == "none"))' \
+            "$RUNNER_TEMP/proof-report/runs/$RUN_ID/run.json"
+          cmp "$RUNNER_TEMP/proof/results/runs/$RUN_ID/run.json" \
+            "$RUNNER_TEMP/proof-report/runs/$RUN_ID/run.json"
