@@ -215,16 +215,21 @@ jobs:
           run-id: ${{ env.RUN_ID }}
           artifact-name: ${{ env.HISTORY_PROOF_PREFIX }}a-r3
           retention-days: 7
-      - name: Render the exact synthetic proof artifact
-        uses: Living-Proof-Labs/report-action@8fa280611d656ede4964623933c67635595180e0 # v1.8.0
+      - name: Render the exact synthetic proof artifact with the released MCP view
+        uses: Living-Proof-Labs/report-action@a0260bd1b2977a5639f75582ba8594446ef95575 # v1.10.0
         with:
           target: ${{ github.repository }}#${{ steps.result.outputs.artifact-id }}
-          image: ${{ env.RUNTIME }}
+          image: ghcr.io/living-proof-labs/livingproof
+          image-version: '17.0.15'
+          packages: livingproof-evaluator-mcp=2.5.9
           output: ${{ runner.temp }}/proof-report
           artifact-name: mcp-synthetic-proof-report-${{ github.run_id }}-${{ github.run_attempt }}
-      - name: Check the rendered manifest and report index
+      - name: Check the rendered manifest, report index and installed view
         run: |
           test -s "$RUNNER_TEMP/proof-report/index.html"
+          test -s "$RUNNER_TEMP/proof-report/evaluators/ai-agent/view/index.html"
+          jq -e '.views["ai-agent"] | .package == "livingproof-evaluator-mcp" and .version == "2.5.9" and .entry == "evaluators/ai-agent/view/index.html"' \
+            "$RUNNER_TEMP/proof-report/evaluators/views.json"
           jq -e --arg id "$RUN_ID" '
             .id == $id and .revision == 3 and .verdict == "PASS" and
             ([.evaluators[] | select(.id | startswith("human-review-"))] |
