@@ -36,7 +36,7 @@ jobs:
           if-no-files-found: error
   release-candidate:
     if: github.event_name == 'pull_request' && github.base_ref == 'main'
-    uses: Living-Proof-Labs/release-action/.github/workflows/semantic-release-candidate.yml@fce74e5cd29c121df13dc85c1523131e5fa55f43 # v1.5.12
+    uses: Living-Proof-Labs/release-action/.github/workflows/semantic-release-candidate.yml@4a640325acaa14e7f61ca31ac38b819e983177f1 # v1.5.17
   package-candidate:
     needs: release-candidate
     if: >-
@@ -57,7 +57,7 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
       - name: Build candidate wheel, source archive and checksums
-        uses: Living-Proof-Labs/pypi-action/.github/actions/package-python@946a45b414397b924e951437ca429f0a992a8acf # v1.3.2
+        uses: Living-Proof-Labs/pypi-action/.github/actions/package-python@d501159d9790e1538d05182f1daff91587eabf9e # v1.3.11
         with:
           version: ${{ needs.release-candidate.outputs.pep440-version }}
           smoke-import: livingproof_evaluator_mcp.cli
@@ -77,7 +77,7 @@ jobs:
     if: >-
       !cancelled() && needs.package-candidate.result == 'success' &&
       github.event_name == 'pull_request'
-    uses: Living-Proof-Labs/livingproof/.github/workflows/system-test.yml@e6e9828f367b44a14d95d9250f7fd4e8e145e204 # v17.0.15
+    uses: Living-Proof-Labs/livingproof/.github/workflows/system-test.yml@9d44f2922ac40ba38448844f27695a856ff89b49 # v17.2.4
     permissions:
       contents: read
       actions: read
@@ -105,7 +105,7 @@ jobs:
     timeout-minutes: 5
     permissions: {}
     steps:
-      - uses: Living-Proof-Labs/release-action/.github/actions/verification-gate@fce74e5cd29c121df13dc85c1523131e5fa55f43 # v1.5.12
+      - uses: Living-Proof-Labs/release-action/.github/actions/verification-gate@4a640325acaa14e7f61ca31ac38b819e983177f1 # v1.5.17
         with:
           needs: ${{ toJSON(needs) }}
           required-jobs: verify, release-candidate, package-candidate
