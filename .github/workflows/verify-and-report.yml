@@ -105,7 +105,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          uv run --no-project --python 3.12 --with . --with livingproof-results==4.2.1 \
+          uv run --no-project --python 3.12 --with . --with 'livingproof-results>=4.7.0,<5' \
             --with livingproof-verifier==20.1.0 python -m livingproof_evaluator_mcp.review_handoff \
             consume --data "$RUNNER_TEMP/reviewed-results" --work "$RUNNER_TEMP/review-handoff"
       - name: Save the verified Results revision
@@ -170,7 +170,7 @@ jobs:
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
       - name: Prove two accepted receipts, replay and a bad digest without a rerun
         run: |
-          uv run --no-project --python 3.12 --with . --with livingproof-results==4.2.1 \
+          uv run --no-project --python 3.12 --with . --with 'livingproof-results>=4.7.0,<5' \
             --with livingproof-verifier==20.1.0 python tools/prove-mock-review-handoff.py \
             --original "$RUNNER_TEMP/proof-original/runs/$RUN_ID" \
             --output "$RUNNER_TEMP/proof"
@@ -185,7 +185,7 @@ jobs:
       - name: Create a second mock run for the History proof
         id: other-history
         run: |
-          uv run --no-project --python 3.12 --with livingproof-results==4.4.0 python - <<'PY'
+          uv run --no-project --python 3.12 --with 'livingproof-results>=4.7.0,<5' python - <<'PY'
           import os
           from pathlib import Path
 
