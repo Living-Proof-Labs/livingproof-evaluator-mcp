@@ -28,13 +28,13 @@ jobs:
           path: g1-template
           persist-credentials: false
       - name: Set up Living Proof
-        uses: Living-Proof-Labs/livingproof/.github/actions/system-test@e6e9828f367b44a14d95d9250f7fd4e8e145e204 # v17.0.15
+        uses: Living-Proof-Labs/livingproof/.github/actions/system-test@9d44f2922ac40ba38448844f27695a856ff89b49 # v17.2.4
         with:
           step: setup-shim
           image: ${{ env.RUNTIME }}
       - name: Verify G1 in MuJoCo
         id: verify
-        uses: Living-Proof-Labs/verify-action@29345d2aef2defb15e900f1ffc596d6fb71f3f24 # v1.5.7
+        uses: Living-Proof-Labs/verify-action@3694147b894948d7ab523036e34253a88fdf2bb0 # v2.0.0
         with:
           commit: ${{ github.sha }}
           config: g1-template/.github/livingproof/g1-mujoco.json
@@ -43,13 +43,13 @@ jobs:
           output: ${{ runner.temp }}/livingproof-results
       - name: Save the original Results as revision 1
         id: results
-        uses: Living-Proof-Labs/livingproof-results-github-actions@006b8909ab30ecb3c421e851038db3187fe26369 # v4.2.2
+        uses: Living-Proof-Labs/livingproof-results-github-actions@90b53c406f61c4e21c07bdf0191dea0299a66e5f # v4.6.0
         with:
           source: ${{ runner.temp }}/livingproof-results
           artifact-name: livingproof-results-${{ steps.verify.outputs.run_id }}-r1
           retention-days: 90
       - name: Render the saved Results
-        uses: Living-Proof-Labs/report-action@8fa280611d656ede4964623933c67635595180e0 # v1.8.0
+        uses: Living-Proof-Labs/report-action@d037a30bab488fdd7262e5268a0600ac5a85d499 # v1.10.2
         with:
           target: ${{ github.repository }}#${{ steps.results.outputs.artifact-id }}
           output: ${{ runner.temp }}/g1-source-report
