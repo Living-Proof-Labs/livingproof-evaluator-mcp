@@ -188,7 +188,7 @@ jobs:
           merge-multiple: true
           path: ${{ runner.temp }}/mcp-system-test
       - id: build
-        uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/build-manual@66e94a1c7d6c0baef0d7e52b4ec2034412286531 # v2.4.0
+        uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/build-manual@d63892a3d2549c6e33910d9dae64e5a5d989ad8e # v2.4.6
         env:
           MCP_PREVIEW_REPORT: ${{ steps.system-test-report.outcome == 'success' && format('{0}/mcp-system-test', runner.temp) || '' }}
         with:
@@ -287,11 +287,12 @@ jobs:
           tar -xf "$NAME_READBACK/artifact.tar" -C "$RUNNER_TEMP/release-manual"
           test -f "$RUNNER_TEMP/release-manual/index.html"
       - name: Assemble the release manual with open PR previews
-        uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/publish-pr-previews@66e94a1c7d6c0baef0d7e52b4ec2034412286531 # v2.4.0
+        uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/publish-pr-previews@d63892a3d2549c6e33910d9dae64e5a5d989ad8e # v2.4.6
         with:
           main-dir: ${{ runner.temp }}/release-manual
           preview-workflow: manual.yml
           output-dir: ${{ runner.temp }}/combined-site
+          artifact-name: github-pages-${{ github.run_attempt }}
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
       - name: Add the retained G1 hallway reports
         env:
@@ -304,7 +305,7 @@ jobs:
       - name: Upload the manual, previews, and G1 history
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:
-          name: github-pages-with-g1
+          name: github-pages-with-g1-${{ github.run_attempt }}
           path: ${{ runner.temp }}/combined-site
           include-hidden-files: true
       - name: Check deployment freshness
@@ -328,6 +329,6 @@ jobs:
       - name: Deploy manual
         if: steps.freshness.outputs.current == 'true'
         id: deployment
-        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5
+        uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/deploy-pages@d63892a3d2549c6e33910d9dae64e5a5d989ad8e # v2.4.6
         with:
-          artifact_name: github-pages-with-g1
+          artifact_name: github-pages-with-g1-${{ github.run_attempt }}
