@@ -99,6 +99,9 @@ def test_offer_is_available_without_any_pending_review(saved, tmp_path):
     assert len(entry_points(group="livingproof.evaluator_views", name="ai-agent")) == 1
     guide = run.artifact("evaluators/ai-agent/output/review-instructions-v3.md")
     assert guide.role == "review-instructions"
+    assert {a.path for a in run.artifacts if a.role == "review-instructions"} == {
+        "evaluators/ai-agent/output/review-instructions-v3.md"
+    }
     assert guide.producer == "ai-agent"
     assert guide.title == "Review instructions"
     assert guide.description == "How to review this run and approve an exact submission."
