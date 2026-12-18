@@ -59,7 +59,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           uv run --no-project --python 3.12 --with . \
-            --with livingproof-reporter==5.0.0 --with 'livingproof-results>=4.2.0,<5' \
+            --with livingproof-reporter==5.0.0 --with livingproof-results==4.7.1 \
             python tools/publish-g1-history.py \
             --repo "$GITHUB_REPOSITORY" --site "$RUNNER_TEMP/combined-site"
       - name: Upload the manual, previews, and G1 history

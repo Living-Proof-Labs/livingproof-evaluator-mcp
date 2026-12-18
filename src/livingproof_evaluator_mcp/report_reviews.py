@@ -13,7 +13,13 @@ from tempfile import TemporaryDirectory
 from urllib.parse import urlsplit
 
 from livingproof_results import Run
-from livingproof_results.run import media_type_for, write_json_atomic
+from livingproof_results.run import (
+    ROLE_EVALUATOR_OUTPUT,
+    ROLE_EVALUATOR_RESULT,
+    ROLE_REVIEW_INSTRUCTIONS,
+    media_type_for,
+    write_json_atomic,
+)
 
 from .results_advisory import _manifest_bytes, _unique_object
 from .review_bundle import decode_bundle
@@ -180,15 +186,21 @@ def _record(stage, manifest, evaluator_id, result, output, verdict="INCONCLUSIVE
                 f"{result['descriptor']['title']} result",
                 result["descriptor"]["purpose"],
             )
+            role = ROLE_EVALUATOR_RESULT
         else:
             name = relative.removeprefix(prefix + "output/")
             title, description = titles.get(
                 name,
                 (Path(name).name, "File submitted with the approved human evaluation."),
             )
+            role = (
+                ROLE_REVIEW_INSTRUCTIONS
+                if evaluator_id == OFFER and name == GUIDE
+                else ROLE_EVALUATOR_OUTPUT
+            )
         file = {
             "path": relative,
-            "role": "evaluator-result" if relative == result_path else "evaluator-output",
+            "role": role,
             "title": title,
             "description": description,
         }

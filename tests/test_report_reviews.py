@@ -98,6 +98,10 @@ def test_offer_is_available_without_any_pending_review(saved, tmp_path):
     assert run.manifest["evaluators"][-1]["id"] == "ai-agent"
     assert len(entry_points(group="livingproof.evaluator_views", name="ai-agent")) == 1
     guide = run.artifact("evaluators/ai-agent/output/review-instructions-v3.md")
+    assert guide.role == "review-instructions"
+    assert {a.path for a in run.artifacts if a.role == "review-instructions"} == {
+        "evaluators/ai-agent/output/review-instructions-v3.md"
+    }
     assert guide.producer == "ai-agent"
     assert guide.title == "Review instructions"
     assert guide.description == "How to review this run and approve an exact submission."
@@ -300,6 +304,10 @@ def test_successor_preserves_prior_bytes_after_publisher_upgrade(
     r3 = tmp_path / "r3"
     compose(saved, r2, [first], revision=2, submission_workflow=WORKFLOW_URL)
     prior = _snapshot(r2)
+    assert (
+        verify_run(r2).artifact("evaluators/ai-agent/output/review-instructions-v3.md").role
+        == "review-instructions"
+    )
     reviewed = r2 if use_published_manifest else saved
     make_receipt(second, reviewed, "claude", "second-review", "ADVISORY")
     unrelated = tmp_path / "unrelated"
@@ -316,6 +324,10 @@ def test_successor_preserves_prior_bytes_after_publisher_upgrade(
     compose(saved, r3, [second], revision=3, previous_run=r2, submission_workflow=WORKFLOW_URL)
 
     successor = verify_run(r3)
+    assert (
+        successor.artifact("evaluators/ai-agent/output/review-instructions-v3.md").role
+        == "review-instructions"
+    )
     assert successor.manifest["revision"] == 3
     assert successor.manifest["verdict"] == base_verdict
     assert successor.id == verify_run(saved).id
