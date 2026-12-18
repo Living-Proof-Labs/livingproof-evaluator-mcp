@@ -80,7 +80,7 @@ jobs:
 
       - name: Save the original Results
         id: results
-        uses: Living-Proof-Labs/livingproof-results-github-actions@90b53c406f61c4e21c07bdf0191dea0299a66e5f # v4.6.0
+        uses: Living-Proof-Labs/livingproof-results-github-actions@58773e50ad6570ddcef11c39423e5762540ed2b0 # v4.6.3
         with:
           source: ${{ runner.temp }}/livingproof-results
           run-id: ${{ steps.verify.outputs.run_id }}
@@ -111,7 +111,7 @@ jobs:
       - name: Save the verified Results revision
         id: results
         if: steps.revision.outputs.snapshot != ''
-        uses: Living-Proof-Labs/livingproof-results-github-actions@90b53c406f61c4e21c07bdf0191dea0299a66e5f # v4.6.0
+        uses: Living-Proof-Labs/livingproof-results-github-actions@58773e50ad6570ddcef11c39423e5762540ed2b0 # v4.6.3
         with:
           source: ${{ runner.temp }}/reviewed-results
           run-id: ${{ steps.revision.outputs.run_id }}
@@ -176,7 +176,7 @@ jobs:
             --output "$RUNNER_TEMP/proof"
       - name: Save A's original under the isolated History proof prefix
         id: original-history
-        uses: Living-Proof-Labs/livingproof-results-github-actions@90b53c406f61c4e21c07bdf0191dea0299a66e5f # v4.6.0
+        uses: Living-Proof-Labs/livingproof-results-github-actions@58773e50ad6570ddcef11c39423e5762540ed2b0 # v4.6.3
         with:
           source: ${{ runner.temp }}/proof-original
           run-id: ${{ env.RUN_ID }}
@@ -201,7 +201,7 @@ jobs:
               print(f"run-id={writer.id}", file=out)
           PY
       - name: Save B's original under the isolated History proof prefix
-        uses: Living-Proof-Labs/livingproof-results-github-actions@90b53c406f61c4e21c07bdf0191dea0299a66e5f # v4.6.0
+        uses: Living-Proof-Labs/livingproof-results-github-actions@58773e50ad6570ddcef11c39423e5762540ed2b0 # v4.6.3
         with:
           source: ${{ runner.temp }}/history-other-store
           run-id: ${{ steps.other-history.outputs.run-id }}
@@ -209,7 +209,7 @@ jobs:
           retention-days: 7
       - name: Stage and save the synthetic proof
         id: result
-        uses: Living-Proof-Labs/livingproof-results-github-actions@90b53c406f61c4e21c07bdf0191dea0299a66e5f # v4.6.0
+        uses: Living-Proof-Labs/livingproof-results-github-actions@58773e50ad6570ddcef11c39423e5762540ed2b0 # v4.6.3
         with:
           source: ${{ runner.temp }}/proof/results
           run-id: ${{ env.RUN_ID }}
@@ -248,7 +248,8 @@ jobs:
           HISTORY="$RUNNER_TEMP/history-proof-loaded"
           ORIGINAL="$RUNNER_TEMP/history-proof-original"
           load() {
-            uvx --from livingproof-results-github-actions==4.5.0 \
+            uvx --from livingproof-results-github-actions==4.6.3 \
+              --with livingproof-results==4.7.1 \
               livingproof-results-github-actions load "$@"
           }
           if ! load "$GITHUB_REPOSITORY" --workflow "$WORKFLOW_FILE" \
