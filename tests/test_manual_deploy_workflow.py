@@ -13,17 +13,23 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 def test_manual_deploy_uses_shared_action_and_attempt_scoped_artifacts() -> None:
     expected_preview = "github-pages-${{ github.run_attempt }}"
     expected_with_g1 = "github-pages-with-g1-${{ github.run_attempt }}"
-    pin = "d63892a3d2549c6e33910d9dae64e5a5d989ad8e"
     shared = "Living-Proof-Labs/living-proof-labs.github.io/.github/actions"
 
-    manual = (WORKFLOWS / "manual.yml").read_text()
-    assert f"{shared}/build-manual@{pin}" in manual
+    def pinned_actions(workflow: str, action: str) -> list[str]:
+        content = (WORKFLOWS / workflow).read_text()
+        prefix = re.escape(f"{shared}/{action}")
+        pins = re.findall(rf"^\s*(?:- )?uses:\s+{prefix}@([^\s#]+)", content, re.MULTILINE)
+        assert pins and all(re.fullmatch(r"[0-9a-f]{40}", pin) for pin in pins), (workflow, action)
+        return pins
+
+    pins = pinned_actions("manual.yml", "build-manual")
 
     for name in ("manual-previews.yml", "release.yml"):
         text = (WORKFLOWS / name).read_text()
         assert not re.search(r"uses:\s+actions/deploy-pages@", text), name
-        assert f"{shared}/publish-pr-previews@{pin}" in text, name
-        assert f"{shared}/deploy-pages@{pin}" in text, name
+        pins.extend(pinned_actions(name, "publish-pr-previews"))
+        pins.extend(pinned_actions(name, "deploy-pages"))
         assert f"artifact-name: {expected_preview}" in text, name
         assert f"name: {expected_with_g1}" in text, name
         assert f"artifact_name: {expected_with_g1}" in text, name
+    assert len(set(pins)) == 1, "Shared manual actions must use the same publisher commit"
