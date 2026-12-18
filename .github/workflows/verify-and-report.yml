@@ -132,6 +132,7 @@ jobs:
         with:
           target: ${{ github.repository }}#${{ needs.revision.outputs.artifact-id || needs.verify.outputs.artifact-id }}
           image: ${{ env.RUNTIME }}
+          results-version: '4.7.1'
           output: ${{ runner.temp }}/mock-report
           artifact-name: mock-report-${{ needs.revision.outputs.run-id || needs.verify.outputs.run-id }}-r${{ needs.revision.outputs.revision || '1' }}
 
@@ -221,6 +222,7 @@ jobs:
           target: ${{ github.repository }}#${{ steps.result.outputs.artifact-id }}
           image: ghcr.io/living-proof-labs/livingproof
           image-version: '17.0.15'
+          results-version: '4.7.1'
           packages: livingproof-evaluator-mcp=2.5.9
           output: ${{ runner.temp }}/proof-report
           artifact-name: mcp-synthetic-proof-report-${{ github.run_id }}-${{ github.run_attempt }}
