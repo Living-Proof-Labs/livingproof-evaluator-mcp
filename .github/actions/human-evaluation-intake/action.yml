@@ -1,0 +1,38 @@
+# SPDX-License-Identifier: Apache-2.0
+# Reusable human-evaluation intake. Call it from a minimal workflow_dispatch
+# wrapper checked into the repository that owns the results, named
+# .github/workflows/submit-review.yml on main. The wrapper keeps the trigger,
+# inputs, and repository permissions visible. The intake logic lives in the
+# tested livingproof-evaluator-mcp package at this Action's own commit, so the
+# pinned Action ref is the pinned intake version.
+name: Human evaluation intake
+description: >-
+  Validate the GitHub caller and payload of one dispatched human review and
+  retain the accepted receipt in the repository that ran the workflow.
+outputs:
+  accepted:
+    description: "'true' when a receipt was recorded; 'false' for a validated dry run."
+    value: ${{ steps.receive.outputs.accepted }}
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+    - name: Accept an authorized review
+      id: receive
+      shell: bash
+      env:
+        INTAKE_SOURCE: ${{ github.action_path }}/../../..
+      run: >-
+        uv run --no-project --python 3.12 --with "$INTAKE_SOURCE"
+        livingproof evaluator-mcp receive-review
+    - name: Retain the accepted review receipt in this repository
+      if: steps.receive.outputs.accepted == 'true'
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: accepted-review-${{ github.run_id }}
+        path: |
+          ${{ runner.temp }}/submitted-payload.json
+          ${{ runner.temp }}/accepted-review.json
+          ${{ runner.temp }}/review-bundle/
+        if-no-files-found: error
+        retention-days: 90
