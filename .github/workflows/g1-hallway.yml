@@ -65,7 +65,7 @@ jobs:
           cmp "$VERIFIED_RUN" "$RUNNER_TEMP/g1-source-report/runs/$RUN_ID/run.json"
           uv venv --python 3.12 "$RUNNER_TEMP/g1-view"
           python="$RUNNER_TEMP/g1-view/bin/python"
-          uv pip install --python "$python" . 'livingproof-reporter==5.0.0'
+          uv pip install --python "$python" . 'livingproof-reporter==5.10.1'
           "$python" tools/installed-view-preview.py \
             --report "$RUNNER_TEMP/g1-source-report" \
             --output "$RUNNER_TEMP/g1-site/$RUN_ID" \
