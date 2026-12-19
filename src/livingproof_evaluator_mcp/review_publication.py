@@ -20,6 +20,7 @@ RECEIVER = ".github/workflows/submit-review.yml"
 ORIGINAL = ".github/workflows/g1-hallway.yml"
 SITE = "g1-hallway-site-"
 RESULTS = "livingproof-results-"
+REPORT_LAYOUTS = ("per-run", "shared")
 
 
 def gh(*args):
@@ -133,7 +134,27 @@ def is_replay(previous, request, content):
     return True
 
 
-def prepare(store, receipt, output, public_root, *, original_workflow=ORIGINAL, site_prefix=SITE):
+def public_report_root_for(public_root: str, run_id: str, *, report_layout: str = "per-run") -> str:
+    if report_layout not in REPORT_LAYOUTS:
+        raise ValueError(f"Unsupported report layout: {report_layout!r}")
+    root = public_root.rstrip("/")
+    if report_layout == "shared":
+        return root
+    return f"{root}/{run_id}"
+
+
+def prepare(
+    store,
+    receipt,
+    output,
+    public_root,
+    *,
+    original_workflow=ORIGINAL,
+    site_prefix=SITE,
+    report_layout="per-run",
+):
+    if report_layout not in REPORT_LAYOUTS:
+        raise ValueError(f"Unsupported report layout: {report_layout!r}")
     incoming = validated_review(
         {"inputs": json.loads((receipt / "submitted-payload.json").read_bytes())}
     )
@@ -188,7 +209,7 @@ def prepare(store, receipt, output, public_root, *, original_workflow=ORIGINAL, 
     build(
         original.parent.parent,
         output / "site" / run_id,
-        public_report_root=f"{public_root}/{run_id}",
+        public_report_root=public_report_root_for(public_root, run_id, report_layout=report_layout),
         submission_workflow=f"https://github.com/{store.repo}/actions/workflows/submit-review.yml",
         allow_any_verdict=True,
         receipts=[copy],
@@ -207,6 +228,7 @@ def main():
     parser.add_argument("--public-root", required=True)
     parser.add_argument("--original-workflow", default=ORIGINAL)
     parser.add_argument("--site-prefix", default=SITE)
+    parser.add_argument("--report-layout", choices=REPORT_LAYOUTS, default="per-run")
     args = parser.parse_args()
     name = prepare(
         Store(args.repo),
@@ -215,6 +237,7 @@ def main():
         args.public_root,
         original_workflow=args.original_workflow,
         site_prefix=args.site_prefix,
+        report_layout=args.report_layout,
     )
     if name:
         with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as handle:

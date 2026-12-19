@@ -1,0 +1,95 @@
+# SPDX-License-Identifier: Apache-2.0
+# Thin composite Action to attach the AI Agent offer and review-instructions
+# artifact role to a rendered single-run report without modifying the saved
+# Results verdict or evidence.
+name: Attach human-evaluation offer
+description: >-
+  Attach the ai-agent view and review-instructions role to a rendered
+  single-run report, using either a released Living Proof container image or
+  this Action's pinned livingproof-evaluator-mcp package.
+inputs:
+  report:
+    description: Path to the rendered single-run report directory.
+    required: true
+  output:
+    description: New output directory outside report for the review-ready copy.
+    required: true
+  public-report-root:
+    description: Optional public HTTPS report root URL for static run links.
+    required: false
+    default: ""
+  submission-workflow:
+    description: >-
+      Optional GitHub HTTPS URL for the report owner's submit-review.yml.
+    required: false
+    default: ""
+  image:
+    description: >-
+      Optional Living Proof container image (with livingproof-evaluator-mcp
+      installed). When set, runs inside the image with no package overrides.
+    required: false
+    default: ""
+  artifact-name:
+    description: Optional artifact name to upload the review-ready report.
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    - if: inputs.image == ''
+      uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+    - name: Attach review offer using released container image
+      if: inputs.image != ''
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        REPORT_DIR: ${{ inputs.report }}
+        OUTPUT_DIR: ${{ inputs.output }}
+        PUBLIC_REPORT_ROOT: ${{ inputs.public-report-root }}
+        SUBMISSION_WORKFLOW: ${{ inputs.submission-workflow }}
+      run: |
+        set -euo pipefail
+        mkdir -p "$(dirname "$OUTPUT_DIR")"
+        REPORT_PARENT="$(cd "$(dirname "$REPORT_DIR")" && pwd)"
+        OUTPUT_PARENT="$(cd "$(dirname "$OUTPUT_DIR")" && pwd)"
+        REPORT_ABS="$REPORT_PARENT/$(basename "$REPORT_DIR")"
+        OUTPUT_ABS="$OUTPUT_PARENT/$(basename "$OUTPUT_DIR")"
+        MOUNTS=(-v "$REPORT_PARENT:$REPORT_PARENT:ro")
+        if [[ "$OUTPUT_PARENT" == "$REPORT_PARENT" ]]; then
+          MOUNTS=(-v "$OUTPUT_PARENT:$OUTPUT_PARENT")
+        else
+          MOUNTS+=(-v "$OUTPUT_PARENT:$OUTPUT_PARENT")
+        fi
+        docker run --rm --user "$(id -u):$(id -g)" --entrypoint "" \
+          "${MOUNTS[@]}" "$IMAGE" \
+          python -m livingproof_evaluator_mcp.review_report \
+          --report "$REPORT_ABS" \
+          --output "$OUTPUT_ABS" \
+          --public-report-root "$PUBLIC_REPORT_ROOT" \
+          --submission-workflow "$SUBMISSION_WORKFLOW" \
+          --allow-any-verdict
+    - name: Attach review offer using pinned package
+      if: inputs.image == ''
+      shell: bash
+      env:
+        ACTION_SOURCE: ${{ github.action_path }}/../../..
+        REPORT_DIR: ${{ inputs.report }}
+        OUTPUT_DIR: ${{ inputs.output }}
+        PUBLIC_REPORT_ROOT: ${{ inputs.public-report-root }}
+        SUBMISSION_WORKFLOW: ${{ inputs.submission-workflow }}
+      run: >-
+        uv run --no-project --python 3.12 --with "${ACTION_SOURCE}[publisher]"
+        python -m livingproof_evaluator_mcp.review_report
+        --report "$REPORT_DIR"
+        --output "$OUTPUT_DIR"
+        --public-report-root "$PUBLIC_REPORT_ROOT"
+        --submission-workflow "$SUBMISSION_WORKFLOW"
+        --allow-any-verdict
+    - name: Upload the review-ready report
+      if: inputs.artifact-name != ''
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: ${{ inputs.output }}
+        include-hidden-files: true
+        if-no-files-found: error
