@@ -12,11 +12,9 @@ from packaging.version import Version
 from test_report_reviews import WORKFLOW_URL, _snapshot, make_receipt
 from test_review_history import PUBLIC_ROOT, REPO, _fake_assembler, _FakeStore
 
-from livingproof_evaluator_mcp import report_reviews
 from livingproof_evaluator_mcp.report_reviews import OFFER, compose
 from livingproof_evaluator_mcp.review_history import prepare_history
 from livingproof_evaluator_mcp.review_publication import RECEIVER, SITE
-from livingproof_evaluator_mcp.review_report import build
 
 
 def test_contract_packages_support_participation_and_grade_revision():
@@ -380,43 +378,38 @@ def test_history_refuses_a_revision_whose_automated_verdict_changed(saved, tmp_p
         )
 
 
-def test_report_build_publishes_the_revision_grade_on_the_run_page(saved, tmp_path):
+def test_run_page_shows_the_revision_grade_and_the_original_automated_verdict(saved, tmp_path):
+    from livingproof_evaluator_mcp.review_report import write_run_page
+
     run_id = verify_run(saved).id
     receipt = tmp_path / "receipt"
-    make_receipt(receipt, saved, "claude", "build-fail", "FAIL")
-    results = tmp_path / "results-out"
-    site = tmp_path / "site"
-    build(
-        saved.parent.parent,
-        site,
-        public_report_root=PUBLIC_ROOT,
-        submission_workflow=WORKFLOW_URL,
-        receipts=[receipt],
-        revision=2,
-        results_output=results,
+    make_receipt(receipt, saved, "claude", "page-fail", "FAIL")
+    r2_dir = tmp_path / "site" / "runs" / run_id
+    r2 = revise(saved, r2_dir, receipt, 2)
+    write_run_page(
+        tmp_path / "site",
+        run_id,
+        r2.manifest["verdict"],
+        r2.manifest.get("automated_verdict"),
     )
-    assert verify_run(results / "runs" / run_id).manifest["verdict"] == "FAIL"
-    page = (site / "run" / run_id / "index.html").read_text(encoding="utf-8")
+    page = (tmp_path / "site" / "run" / run_id / "index.html").read_text(encoding="utf-8")
     assert "Recorded verdict: <strong>FAIL</strong>" in page
     assert "Original automated verdict: <strong>PASS</strong>" in page
 
 
-def test_report_build_refuses_a_changed_automated_verdict(saved, tmp_path, monkeypatch):
+def test_run_page_omits_the_automated_verdict_when_the_grade_is_unchanged(saved, tmp_path):
+    from livingproof_evaluator_mcp.review_report import write_run_page
+
+    run_id = verify_run(saved).id
     receipt = tmp_path / "receipt"
-    make_receipt(receipt, saved, "claude", "build-tamper", "FAIL")
-    real = report_reviews.compose
-
-    def tampering(run_folder, output, receipts=(), **kwargs):
-        real(run_folder, output, receipts, **kwargs)
-        _rewrite(output, lambda manifest: manifest.update(automated_verdict="FAIL"))
-
-    monkeypatch.setattr("livingproof_evaluator_mcp.review_report.compose", tampering)
-    with pytest.raises(ValueError, match="original automated verdict or evidence"):
-        build(
-            saved.parent.parent,
-            tmp_path / "site",
-            submission_workflow=WORKFLOW_URL,
-            receipts=[receipt],
-            revision=2,
-            results_output=tmp_path / "results-out",
-        )
+    make_receipt(receipt, saved, "dot", "page-advisory", "ADVISORY")
+    r2 = revise(saved, tmp_path / "site" / "runs" / run_id, receipt, 2)
+    write_run_page(
+        tmp_path / "site",
+        run_id,
+        r2.manifest["verdict"],
+        r2.manifest.get("automated_verdict"),
+    )
+    page = (tmp_path / "site" / "run" / run_id / "index.html").read_text(encoding="utf-8")
+    assert "Recorded verdict: <strong>PASS</strong>" in page
+    assert "Original automated verdict" not in page

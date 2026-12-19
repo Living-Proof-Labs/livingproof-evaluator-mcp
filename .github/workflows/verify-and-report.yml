@@ -116,6 +116,8 @@ jobs:
           source: ${{ runner.temp }}/reviewed-results
           run-id: ${{ steps.revision.outputs.run_id }}
           artifact-name: livingproof-results-${{ steps.revision.outputs.snapshot }}
+          # Reviewed revisions need livingproof-results >= 4.8.0 (see the report job).
+          package-source: livingproof-results-github-actions==4.6.3
           retention-days: 90
 
   report:
@@ -162,6 +164,11 @@ jobs:
         if: steps.offer.outputs.artifact-id == ''
         uses: Living-Proof-Labs/livingproof-results-github-actions@58773e50ad6570ddcef11c39423e5762540ed2b0 # v4.6.3
         with:
+          # The offer copy stores the instructional ai-agent entry (participation,
+          # no verdict), which only livingproof-results >= 4.8.0 accepts. This
+          # Action's lock still pins livingproof-results 4.7.1, so stage with the
+          # same Action release resolved against livingproof-results 4.8.0.
+          package-source: livingproof-results-github-actions==4.6.3
           source: ${{ runner.temp }}/mock-offer
           run-id: ${{ env.RUN_ID }}
           artifact-name: mcp-mock-report-input-${{ env.RUN_ID }}-r1
@@ -256,6 +263,9 @@ jobs:
         id: result
         uses: Living-Proof-Labs/livingproof-results-github-actions@58773e50ad6570ddcef11c39423e5762540ed2b0 # v4.6.3
         with:
+          # Graded review revisions store participation, automated_verdict and
+          # predecessor_sha256, which only livingproof-results >= 4.8.0 accepts.
+          package-source: livingproof-results-github-actions==4.6.3
           source: ${{ runner.temp }}/proof/results
           run-id: ${{ env.RUN_ID }}
           artifact-name: ${{ env.HISTORY_PROOF_PREFIX }}a-r3
