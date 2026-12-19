@@ -133,6 +133,7 @@ jobs:
           target: ${{ github.repository }}#${{ needs.revision.outputs.artifact-id || needs.verify.outputs.artifact-id }}
           image: ${{ env.RUNTIME }}
           results-version: '4.7.1'
+          packages: livingproof-evaluator-mcp=2.6.2
           output: ${{ runner.temp }}/mock-report
           artifact-name: mock-report-${{ needs.revision.outputs.run-id || needs.verify.outputs.run-id }}-r${{ needs.revision.outputs.revision || '1' }}
 
@@ -145,6 +146,9 @@ jobs:
           jq -e --arg id "$RUN_ID" --argjson revision "$REVISION" \
             '.id == $id and (.revision // 1) == $revision and .verdict == "PASS"' \
             "$RUNNER_TEMP/mock-report/runs/$RUN_ID/run.json"
+          test -s "$RUNNER_TEMP/mock-report/evaluators/ai-agent/view/index.html"
+          jq -e '.views["ai-agent"] | .package == "livingproof-evaluator-mcp" and .entry == "evaluators/ai-agent/view/index.html"' \
+            "$RUNNER_TEMP/mock-report/evaluators/views.json"
           if (( REVISION > 1 )); then
             jq -e 'any(.evaluators[]; .id | startswith("human-review-"))' \
               "$RUNNER_TEMP/mock-report/runs/$RUN_ID/run.json"
@@ -223,14 +227,14 @@ jobs:
           image: ghcr.io/living-proof-labs/livingproof
           image-version: '17.0.15'
           results-version: '4.7.1'
-          packages: livingproof-evaluator-mcp=2.5.9
+          packages: livingproof-evaluator-mcp=2.6.2
           output: ${{ runner.temp }}/proof-report
           artifact-name: mcp-synthetic-proof-report-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Check the rendered manifest, report index and installed view
         run: |
           test -s "$RUNNER_TEMP/proof-report/index.html"
           test -s "$RUNNER_TEMP/proof-report/evaluators/ai-agent/view/index.html"
-          jq -e '.views["ai-agent"] | .package == "livingproof-evaluator-mcp" and .version == "2.5.9" and .entry == "evaluators/ai-agent/view/index.html"' \
+          jq -e '.views["ai-agent"] | .package == "livingproof-evaluator-mcp" and .entry == "evaluators/ai-agent/view/index.html"' \
             "$RUNNER_TEMP/proof-report/evaluators/views.json"
           jq -e --arg id "$RUN_ID" '
             .id == $id and .revision == 3 and .verdict == "PASS" and
