@@ -4,25 +4,27 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob: data:; media-src 'self' blob:; font-src 'self'; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Evaluate with your Dot</title>
+<title>Evaluate with an AI agent</title>
 <link rel="stylesheet" href="view.css">
 </head>
 <body>
 <main id="view">
-  <h2>Evaluate with your Dot</h2>
-  <p>Open your Dot in ChatGPT to review this run. Starting a conversation does not submit an evaluation.</p>
-  <section id="launch" aria-label="Review with Dot">
+  <h2>Evaluate with an AI agent</h2>
+  <p class="lede">Open your Dot in ChatGPT, or copy the review prompt into a Grok Bot, Antigravity, or another MCP&#8209;capable agent. Starting a conversation does not submit an evaluation.</p>
+  <section id="launch" aria-label="Review with an AI agent">
     <div class="providers">
-      <a id="dot" hidden target="_blank" rel="noopener noreferrer">Evaluate with your Dot</a>
+      <a id="dot" class="button button-primary" hidden target="_blank" rel="noopener noreferrer">Evaluate with your Dot<svg class="external" aria-hidden="true" viewBox="0 0 16 16" width="14" height="14"><path d="M6 3h7v7M13 3 6.5 9.5M11 9.5V13H3V5h3.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="sr"> (opens in a new tab)</span></a>
     </div>
     <div id="prompt-copy" hidden>
-      <label for="review-prompt">Review prompt for your Dot</label>
-      <textarea id="review-prompt" rows="2" readonly></textarea>
-      <button id="copy-prompt" type="button">Copy review prompt</button>
-      <span id="copy-status" role="status"></span>
+      <label for="review-prompt">Review prompt for a Grok Bot, Antigravity, or Dot</label>
+      <textarea id="review-prompt" rows="2" readonly spellcheck="false"></textarea>
+      <div class="prompt-actions">
+        <button id="copy-prompt" class="button button-secondary" type="button">Copy review prompt</button>
+        <span id="copy-status" role="status"></span>
+      </div>
     </div>
   </section>
-  <p class="muted">The versioned review instructions are listed under Files.</p>
+  <p class="muted note">The versioned review instructions are listed under Files.</p>
   <p id="launch-unavailable" class="muted" role="status">Waiting for the report to supply this run’s review link.</p>
 </main>
 <script src="view.js"></script>

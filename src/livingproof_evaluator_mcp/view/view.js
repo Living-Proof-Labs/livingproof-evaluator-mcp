@@ -14,12 +14,37 @@
   let offeredRunUrl;
   let noOfferReason;
 
+  // Grow the read-only prompt so a long run link wraps in full instead of
+  // scrolling sideways or hiding lines inside the field.
+  function fitPrompt() {
+    if (copyPanel.hidden || !promptField.style) return;
+    promptField.style.height = "auto";
+    const border = promptField.offsetHeight - promptField.clientHeight;
+    promptField.style.height = promptField.scrollHeight + border + "px";
+  }
+
+  let copyReset;
+  function showCopyResult(copied) {
+    clearTimeout(copyReset);
+    copyButton.textContent = copied ? "Copied" : "Copy review prompt";
+    copyStatus.dataset.state = copied ? "copied" : "manual";
+    copyStatus.textContent = copied
+      ? "Copied. Paste it into your Grok Bot, Antigravity, or Dot."
+      : "Automatic copy is unavailable. Copy the selected prompt.";
+    if (copied) {
+      copyReset = setTimeout(() => {
+        copyButton.textContent = "Copy review prompt";
+      }, 2000);
+    }
+  }
+
   function setLaunch(sharedUrl, reason = "No shareable review link is configured for this run.") {
     dot.removeAttribute("href");
     dot.hidden = true;
     copyPanel.hidden = true;
     promptField.value = "";
     copyStatus.textContent = "";
+    copyButton.textContent = "Copy review prompt";
     unavailable.hidden = false;
     unavailable.textContent = reason;
     if (typeof sharedUrl !== "string" || typeof pageUrl !== "string") return;
@@ -57,7 +82,7 @@
       [compareRoot, compareRoot + "index.html"].includes(opened.pathname);
     if (opened.pathname !== root + "run/" + run + "/" && !matchingIndex && !matchingComparison) {
       unavailable.textContent = compareRoot && [compareRoot, compareRoot + "index.html"].includes(opened.pathname) && !selected
-        ? "Select a run in the comparison to review it with your Dot."
+        ? "Select a run in the comparison to review it with an AI agent."
         : "This page does not match the saved run in the review link. Open the standalone report from the history.";
       return;
     }
@@ -68,6 +93,7 @@
     dot.href = chat.href;
     promptField.value = prompt;
     copyPanel.hidden = false;
+    fitPrompt();
     dot.hidden = false;
     unavailable.hidden = true;
   }
@@ -98,9 +124,7 @@
     }
     if (promptField.value !== prompt || copyPanel.hidden) return;
     if (copied) copyButton.focus();
-    copyStatus.textContent = copied
-      ? "Copied. Paste it into your Dot."
-      : "Automatic copy is unavailable. Copy the selected prompt.";
+    showCopyResult(copied);
   });
 
   function send(type, fields = {}) {
@@ -115,7 +139,7 @@
     if (!theme) return;
     const style = document.documentElement.style;
     const tokens = theme.tokens || {};
-    for (const name of ["text", "muted", "font"]) {
+    for (const name of ["bg", "surface", "text", "muted", "border", "link", "pass", "fail", "inconclusive", "font"]) {
       if (typeof tokens[name] === "string") style.setProperty("--" + name, tokens[name]);
     }
     document.documentElement.style.colorScheme = theme.scheme === "dark" ? "dark" : "light";
@@ -165,6 +189,13 @@
   });
   new ResizeObserver(() => {
     if (initialized) sendHeight("resize");
+  }).observe(panel);
+  let lastWidth = panel.clientWidth;
+  new ResizeObserver(() => {
+    if (panel.clientWidth !== lastWidth) {
+      lastWidth = panel.clientWidth;
+      fitPrompt();
+    }
   }).observe(panel);
   send("ready");
 })();

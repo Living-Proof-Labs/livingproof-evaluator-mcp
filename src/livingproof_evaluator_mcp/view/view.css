@@ -1,21 +1,133 @@
 /* SPDX-License-Identifier: Apache-2.0 */
-html, body { margin: 0; }
-body { color: var(--text, #17212b); font-family: var(--font, system-ui, sans-serif); }
-main { box-sizing: border-box; padding: 12px; }
-h2 { margin: 0 0 8px; font-size: 1.125rem; }
-p { margin: 0 0 6px; line-height: 1.5; }
-.muted { color: var(--muted, #52606d); }
+/* Fallbacks match the reporter's light and dark themes; the reporter's own
+   livingproof-view/1 theme tokens replace them once it sends the theme. */
+:root {
+  color-scheme: light dark;
+  --bg: #f4f7fb;
+  --surface: #ffffff;
+  --text: #1f2328;
+  --muted: #59636e;
+  --border: #d5dee9;
+  --link: #0b6e6c;
+  --font: system-ui, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0d1117;
+    --surface: #161b22;
+    --text: #e6edf3;
+    --muted: #8b949e;
+    --border: #30363d;
+    --link: #64dfc7;
+  }
+}
+*, *::before, *::after { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; background: transparent; }
+body {
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 0.9375rem;
+  line-height: 1.55;
+}
+main { max-width: 100%; padding: 4px 2px 2px; }
+h2 { margin: 0 0 4px; font-size: 1.125rem; line-height: 1.3; font-weight: 650; letter-spacing: -0.01em; }
+p { margin: 0 0 14px; }
+.lede { max-width: 44rem; }
+.muted { color: var(--muted); }
+.note { margin: 16px 0 0; font-size: 0.875rem; }
+.sr {
+  position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip: rect(0 0 0 0); white-space: nowrap;
+}
+
 .providers { display: flex; flex-wrap: wrap; gap: 8px; }
-.providers a, #copy-prompt {
-  padding: 6px 10px;
-  border: 1px solid currentColor;
-  border-radius: 6px;
-  color: inherit;
-  background: transparent;
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 36px;
+  padding: 7px 14px;
+  border-radius: 8px;
+  border: 1px solid transparent;
   font: inherit;
   font-weight: 600;
+  line-height: 1.25;
+  text-align: center;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
 }
-#launch-unavailable:not([hidden]), #local-note:not([hidden]) { margin-top: 8px; }
-#prompt-copy:not([hidden]) { display: grid; gap: 6px; margin-top: 10px; }
-#review-prompt { box-sizing: border-box; width: 100%; font: inherit; }
-#copy-prompt { justify-self: start; cursor: pointer; }
+.button-primary {
+  background: var(--link);
+  border-color: var(--link);
+  color: var(--bg);
+}
+.button-primary:hover { filter: brightness(1.08); }
+.button-primary:active { filter: brightness(0.94); }
+.button-secondary {
+  background: color-mix(in srgb, var(--text) 4%, var(--surface));
+  border-color: var(--border);
+  color: var(--text);
+  font-weight: 550;
+}
+.button-secondary:hover {
+  border-color: color-mix(in srgb, var(--link) 60%, var(--border));
+  background: color-mix(in srgb, var(--link) 8%, var(--surface));
+}
+.button:focus-visible, #review-prompt:focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: 2px;
+}
+.external { flex: none; opacity: 0.85; }
+
+#prompt-copy:not([hidden]) {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  margin-top: 18px;
+}
+#prompt-copy label {
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+#review-prompt {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 10px 12px;
+  resize: none;
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-family: var(--mono);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+.prompt-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin-top: 4px;
+}
+#copy-status { color: var(--muted); font-size: 0.875rem; }
+#copy-status:empty { display: none; }
+#copy-status[data-state="copied"] { color: var(--link); }
+
+#launch-unavailable:not([hidden]), #local-note:not([hidden]) { margin: 8px 0 0; }
+
+@media (prefers-reduced-motion: reduce) {
+  .button { transition: none; }
+}
