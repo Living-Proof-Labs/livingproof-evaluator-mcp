@@ -61,7 +61,7 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
       - name: Build candidate wheel, source archive and checksums
-        uses: Living-Proof-Labs/pypi-action/.github/actions/package-python@05d96174b42b707b5e91c8b29236ac537de8d587 # v1.3.13
+        uses: Living-Proof-Labs/pypi-action/.github/actions/package-python@723ec09471c7441482bdee2f7c71c99fed4253d0 # v1.3.14
         with:
           version: ${{ needs.release-candidate.outputs.pep440-version }}
           smoke-import: livingproof_evaluator_mcp.cli
@@ -81,7 +81,7 @@ jobs:
     if: >-
       !cancelled() && needs.package-candidate.result == 'success' &&
       github.event_name == 'pull_request'
-    uses: Living-Proof-Labs/livingproof/.github/workflows/system-test.yml@bf9ad0374a00eaef7afe59c20bbcd594a9645878 # v17.5.0
+    uses: Living-Proof-Labs/livingproof/.github/workflows/system-test.yml@ae225c5e40cd77faa732b5a75d86e53097b32862 # v17.6.1
     permissions:
       contents: read
       actions: read
