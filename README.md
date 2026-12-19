@@ -15,7 +15,15 @@ In GitHub Actions, choose **Verify and report**. It uses the same released
 Verify, Results, and Report actions as the customer workflow, with only a mock
 robot and simulator. It saves an initial Results snapshot and attaches the
 report built from that exact artifact. This is mock evidence, not a real robot
-evaluation. The mock report does not yet accept submitted reviews.
+evaluation. It renders the report with the released
+`livingproof-evaluator-mcp` AI Agent view, installed through Report Action's
+`packages` input.
+
+An authorized review submitted for a saved mock run through **Receive a human
+evaluation** is handed to this workflow. It saves the next Results revision of
+that run without rerunning Verify and renders the reviewed revision as a new
+`mock-report-<run UUID>-r<revision>` artifact. Mock reports are kept as workflow
+artifacts; they are not published to Pages.
 
 ## Run the existing G1 MuJoCo hallway demo
 

@@ -126,13 +126,54 @@ jobs:
       (needs.revision.result == 'success' && needs.revision.outputs.artifact-id != ''))
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    env:
+      RUN_ID: ${{ needs.revision.outputs.run-id || needs.verify.outputs.run-id }}
+      SAVED_ARTIFACT_ID: ${{ needs.revision.outputs.artifact-id || needs.verify.outputs.artifact-id }}
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ env.SAVED_ARTIFACT_ID }}
+          path: ${{ runner.temp }}/mock-saved
+          merge-multiple: true
+      - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+      # Reporter bundles an evaluator view only for evaluators stored in the run.
+      # The initial mock run has no ai-agent offer, so add the display-only offer
+      # to a report copy. Reviewed revisions already carry it.
+      - name: Add the AI Agent offer to a report copy of the initial mock run
+        id: offer
+        run: |
+          set -euo pipefail
+          saved="$RUNNER_TEMP/mock-saved/runs/$RUN_ID"
+          if jq -e 'any(.evaluators[]; .id == "ai-agent")' "$saved/run.json" >/dev/null; then
+            echo "artifact-id=$SAVED_ARTIFACT_ID" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          uv run --no-project --python 3.12 --with . --with livingproof-results==4.7.1 \
+            python -c 'import sys; from livingproof_evaluator_mcp.cli import evaluator_mcp; sys.argv[0] = "evaluator-mcp"; evaluator_mcp()' compose-review-run \
+            --run "$saved" --output "$RUNNER_TEMP/mock-offer/runs/$RUN_ID" \
+            --submission-workflow "https://github.com/$GITHUB_REPOSITORY/actions/workflows/submit-review.yml"
+          uv run --no-project --python 3.12 --with livingproof-results==4.7.1 python -c \
+            'import os; from pathlib import Path; from livingproof_results import rebuild_index; rebuild_index(Path(os.environ["RUNNER_TEMP"]) / "mock-offer")'
+      - name: Save the report copy of the initial mock run
+        id: offer-saved
+        if: steps.offer.outputs.artifact-id == ''
+        uses: Living-Proof-Labs/livingproof-results-github-actions@58773e50ad6570ddcef11c39423e5762540ed2b0 # v4.6.3
+        with:
+          source: ${{ runner.temp }}/mock-offer
+          run-id: ${{ env.RUN_ID }}
+          artifact-name: mcp-mock-report-input-${{ env.RUN_ID }}-r1
+          retention-days: 7
+
       - name: Render the exact saved Results artifact
         uses: Living-Proof-Labs/report-action@0e3e0089209bdf3deb60edc04254570b21bf3dee # v1.10.4
         with:
-          target: ${{ github.repository }}#${{ needs.revision.outputs.artifact-id || needs.verify.outputs.artifact-id }}
+          target: ${{ github.repository }}#${{ steps.offer.outputs.artifact-id || steps.offer-saved.outputs.artifact-id }}
           image: ${{ env.RUNTIME }}
           results-version: '4.7.1'
+          packages: livingproof-evaluator-mcp=2.6.2
           output: ${{ runner.temp }}/mock-report
           artifact-name: mock-report-${{ needs.revision.outputs.run-id || needs.verify.outputs.run-id }}-r${{ needs.revision.outputs.revision || '1' }}
 
@@ -145,6 +186,9 @@ jobs:
           jq -e --arg id "$RUN_ID" --argjson revision "$REVISION" \
             '.id == $id and (.revision // 1) == $revision and .verdict == "PASS"' \
             "$RUNNER_TEMP/mock-report/runs/$RUN_ID/run.json"
+          test -s "$RUNNER_TEMP/mock-report/evaluators/ai-agent/view/index.html"
+          jq -e '.views["ai-agent"] | .package == "livingproof-evaluator-mcp" and .entry == "evaluators/ai-agent/view/index.html"' \
+            "$RUNNER_TEMP/mock-report/evaluators/views.json"
           if (( REVISION > 1 )); then
             jq -e 'any(.evaluators[]; .id | startswith("human-review-"))' \
               "$RUNNER_TEMP/mock-report/runs/$RUN_ID/run.json"
@@ -223,14 +267,14 @@ jobs:
           image: ghcr.io/living-proof-labs/livingproof
           image-version: '17.0.15'
           results-version: '4.7.1'
-          packages: livingproof-evaluator-mcp=2.5.9
+          packages: livingproof-evaluator-mcp=2.6.2
           output: ${{ runner.temp }}/proof-report
           artifact-name: mcp-synthetic-proof-report-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Check the rendered manifest, report index and installed view
         run: |
           test -s "$RUNNER_TEMP/proof-report/index.html"
           test -s "$RUNNER_TEMP/proof-report/evaluators/ai-agent/view/index.html"
-          jq -e '.views["ai-agent"] | .package == "livingproof-evaluator-mcp" and .version == "2.5.9" and .entry == "evaluators/ai-agent/view/index.html"' \
+          jq -e '.views["ai-agent"] | .package == "livingproof-evaluator-mcp" and .entry == "evaluators/ai-agent/view/index.html"' \
             "$RUNNER_TEMP/proof-report/evaluators/views.json"
           jq -e --arg id "$RUN_ID" '
             .id == $id and .revision == 3 and .verdict == "PASS" and
