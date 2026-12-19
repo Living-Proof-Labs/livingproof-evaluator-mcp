@@ -24,7 +24,7 @@ runs:
         INTAKE_SOURCE: ${{ github.action_path }}/../../..
       run: >-
         uv run --no-project --python 3.12 --with "$INTAKE_SOURCE"
-        livingproof evaluator-mcp receive-review
+        python -m livingproof_evaluator_mcp.submit_review
     - name: Retain the accepted review receipt in this repository
       if: steps.receive.outputs.accepted == 'true'
       uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

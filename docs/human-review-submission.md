@@ -95,7 +95,9 @@ jobs:
 ```
 
 The Action installs the `livingproof-evaluator-mcp` package from its own pinned
-commit and runs the tested `livingproof evaluator-mcp receive-review` command,
+commit and runs the tested `python -m livingproof_evaluator_mcp.submit_review` entry point
+(the same `receive` logic as `livingproof evaluator-mcp receive-review`, without needing the
+umbrella `livingproof` CLI),
 so the Action pin is the intake version. It needs no checkout of this
 repository and does not depend on this repository's name, a personal actor
 allowlist, or fixture IDs. The receiver trusts GitHub's authenticated caller
