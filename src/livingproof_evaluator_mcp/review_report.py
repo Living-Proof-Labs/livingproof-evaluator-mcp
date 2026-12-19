@@ -20,7 +20,7 @@ from livingproof_evaluator_mcp._safe_markdown import (
     is_safe_linkable_artifact,
     render_safe_markdown,
 )
-from livingproof_evaluator_mcp.report_reviews import OFFER, compose
+from livingproof_evaluator_mcp.report_reviews import OFFER, compose, keeps_original_evidence
 
 _RUN_PAGE_STYLE = (
     ".md-align-left{text-align:left}"
@@ -112,7 +112,9 @@ def _render_review_outputs(
     return "".join(sections)
 
 
-def write_run_page(output: Path, run_id: str, verdict: str) -> None:
+def write_run_page(
+    output: Path, run_id: str, verdict: str, automated_verdict: str | None = None
+) -> None:
     """Give the review agent an addressable entry to the saved run and guide."""
     page = output / "run" / run_id / "index.html"
     page.parent.mkdir(parents=True)
@@ -140,6 +142,13 @@ def write_run_page(output: Path, run_id: str, verdict: str) -> None:
             f" · {escape(record['verdict'])}: {escape(record['rationale'])}{extras}</li>"
         )
     reviews = "<h2>Evaluations</h2><ul>" + "".join(evaluations) + "</ul>" if evaluations else ""
+    # ``verdict`` is the stored overall grade of the revision being shown. When an
+    # approved grading review changed it, keep the original automated grade visible.
+    automated = (
+        f"<p>Original automated verdict: <strong>{escape(automated_verdict)}</strong></p>"
+        if automated_verdict is not None and automated_verdict != verdict
+        else ""
+    )
     csp = (
         "default-src 'none'; img-src 'self'; "
         f"style-src 'sha256-{_RUN_PAGE_STYLE_HASH}'; "
@@ -159,6 +168,7 @@ def write_run_page(output: Path, run_id: str, verdict: str) -> None:
 <main>
 <h1>Living Proof run {escape(run_id)}</h1>
 <p>Recorded verdict: <strong>{escape(verdict)}</strong></p>
+{automated}
 <ul>
 <li><a href="{offer}/review-instructions-v3.md">Review instructions</a></li>
 <li><a href="{offer}/source-run.json">Original run manifest</a></li>
@@ -214,12 +224,16 @@ def build(
         )
         rebuild_index(stage)
         assemble(stage, output)
-    if public_report_root:
-        write_run_page(output, run_id, original.manifest["verdict"])
-
     rendered = verify_run(output / "runs" / run_id)
-    if rendered.manifest["verdict"] != original.manifest["verdict"]:
-        raise ValueError("The preview changed the saved verdict.")
+    if public_report_root:
+        write_run_page(
+            output,
+            run_id,
+            rendered.manifest["verdict"],
+            rendered.manifest.get("automated_verdict"),
+        )
+    if not keeps_original_evidence(original, rendered):
+        raise ValueError("The preview changed the original automated verdict or evidence.")
     for artifact in original.artifacts:
         if original.path(artifact).read_bytes() != rendered.path(artifact).read_bytes():
             raise ValueError("The preview changed an original evidence file.")

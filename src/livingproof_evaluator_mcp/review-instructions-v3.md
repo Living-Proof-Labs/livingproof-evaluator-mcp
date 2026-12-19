@@ -37,7 +37,7 @@ available authorized retrieval and decoding methods, name the file and where
 you got stuck. Treat the independent assessment as inconclusive: do not propose
 `PASS` or `FAIL` on report summaries alone. You can still discuss consistency
 or draft an `ADVISORY` explaining the gap if the human wants to record it.
-Leave the original run verdict unchanged.
+Do not modify the original run or its evidence.
 
 ## Connect to GitHub only if the reviewer wants to submit
 
@@ -202,4 +202,6 @@ check status.
   outcome. There is no receipt or attached result. A real submission needs a
   fresh approval with `dry_run: false`.
 - **Report update:** Say the review appears in the report only after checking
-  that specific run. The original recorded verdict stays unchanged.
+  that specific run. The original evidence stays unchanged. An approved
+  `PASS` or `FAIL` review counts toward the overall grade of the new revision;
+  an `ADVISORY` review is recorded without changing the grade.

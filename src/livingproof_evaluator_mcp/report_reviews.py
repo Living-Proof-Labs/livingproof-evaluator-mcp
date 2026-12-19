@@ -150,7 +150,17 @@ def _result(evaluator_id, title, purpose, details, timestamp, source_digest, fac
     }
 
 
-def _record(stage, manifest, evaluator_id, result, output, verdict="INCONCLUSIVE", *, bundle=None):
+def _record(
+    stage,
+    manifest,
+    evaluator_id,
+    result,
+    output,
+    verdict="INCONCLUSIVE",
+    *,
+    bundle=None,
+    participation=None,
+):
     if any(entry["id"] == evaluator_id for entry in manifest["evaluators"]):
         raise ValueError("The saved run already has this evaluator ID.")
     prefix = f"evaluators/{evaluator_id}/"
@@ -220,14 +230,44 @@ def _record(stage, manifest, evaluator_id, result, output, verdict="INCONCLUSIVE
         "id": evaluator_id,
         "version": result["evaluator"]["version"],
         "title": result["descriptor"]["title"],
-        "verdict": verdict,
-        "grading": "none",
-        "result_format": RESULT_FORMAT,
     }
+    # An instructional offer carries no verdict at all.
+    if verdict is not None:
+        evaluator["verdict"] = verdict
+    evaluator.update({"grading": "none", "result_format": RESULT_FORMAT})
+    if participation is not None:
+        evaluator["participation"] = participation
     if bundle is not None:
         bundle.append({"evaluator": evaluator, "files": declared})
     else:
         manifest["evaluators"].append(evaluator)
+
+
+def _automated_verdict(manifest):
+    """The original automated grade: stored on graded revisions, else the verdict."""
+    return manifest.get("automated_verdict", manifest["verdict"])
+
+
+def keeps_original_evidence(source, candidate) -> bool:
+    """True when a revision keeps the original run's automated grade and evidence.
+
+    The overall ``verdict`` of a revision may differ from the original once an
+    approved grading review counts, so it is not compared. What must stay intact
+    is the original automated verdict (``automated_verdict`` when stored) and
+    every original artifact and evaluator row.
+    """
+    manifest = candidate.manifest
+    original = source.manifest
+    return (
+        candidate.id == source.id
+        and _automated_verdict(manifest) == original["verdict"]
+        and manifest["artifacts"][: len(original["artifacts"])] == original["artifacts"]
+        and manifest["evaluators"][: len(original["evaluators"])] == original["evaluators"]
+        and all(
+            candidate.path(artifact).read_bytes() == source.path(artifact).read_bytes()
+            for artifact in source.artifacts
+        )
+    )
 
 
 def _snapshot_base(source, source_bytes, previous_run, revision):
@@ -245,11 +285,7 @@ def _snapshot_base(source, source_bytes, previous_run, revision):
         revision is None
         or prior_revision < 2
         or revision != prior_revision + 1
-        or previous.id != source.id
-        or manifest["verdict"] != source.manifest["verdict"]
-        or manifest["artifacts"][: len(source.artifacts)] != source.manifest["artifacts"]
-        or manifest["evaluators"][: len(source.manifest["evaluators"])]
-        != source.manifest["evaluators"]
+        or not keeps_original_evidence(source, previous)
         or previous.path(
             previous.artifact(f"evaluators/{OFFER}/output/source-run.json")
         ).read_bytes()
@@ -349,6 +385,8 @@ def compose(
                     "source-run.json": source_bytes,
                 },
                 bundle=additions,
+                participation="instructional",
+                verdict=None,
             )
         for meta, payload, accepted_at in accepted:
             actor = meta["actor"]
@@ -368,7 +406,7 @@ def compose(
             result = _result(
                 evaluator_id,
                 title,
-                "Human evaluation of the saved run; does not grade the run.",
+                "Human evaluation of the saved run.",
                 (display[:999] + "…" if len(display) > 1000 else display),
                 accepted_at,
                 source_digest,
@@ -414,13 +452,24 @@ def compose(
                 },
                 verdict=payload["verdict"] if payload["verdict"] != "ADVISORY" else "INCONCLUSIVE",
                 bundle=additions,
+                # Approved PASS/FAIL receipts from the configured workflow grade
+                # the revision; ADVISORY receipts are recorded without grading.
+                participation="advisory" if payload["verdict"] == "ADVISORY" else "grading",
             )
         if additions is not None:
-            from livingproof_verifier.update_evaluator import update_evaluators
+            from livingproof_verifier.update_evaluator import grade_revision
 
             bundle_index = stage / "bundle.json"
             write_json_atomic(bundle_index, additions)
-            update_evaluators(base.folder, bundle_index, output)
+            # Verifier owns the revision grade: the lowest of the original
+            # automated verdict and every approved grading review.
+            successor = grade_revision(base.folder, bundle_index, output)
+            predecessor = sha256((base.folder / "run.json").read_bytes()).hexdigest()
+            if successor.manifest.get(
+                "predecessor_sha256"
+            ) != predecessor or not keeps_original_evidence(source, successor):
+                shutil.rmtree(output)
+                raise ValueError("The graded revision did not keep the original run intact.")
             return
         Run(stage, manifest).verify()
         write_json_atomic(stage / "run.json", manifest)

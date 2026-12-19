@@ -78,7 +78,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          uv run --no-project --python 3.12 --with . --with livingproof-results==4.7.1 \
+          uv run --no-project --python 3.12 --with . --with livingproof-results==4.8.0 \
             python -m livingproof_evaluator_mcp.review_handoff route \
             --data "$RUNNER_TEMP" --work "$RUNNER_TEMP/mock-review-route"
       - name: Hand the mock review to Verify and report
@@ -109,7 +109,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           uv run --no-project --python 3.12 --with '.[publisher]' \
-            --with livingproof-reporter==5.10.1 --with livingproof-results==4.7.1 \
+            --with livingproof-reporter==5.10.1 --with livingproof-results==4.8.0 \
             python -m livingproof_evaluator_mcp.review_publication \
             --repo "$GITHUB_REPOSITORY" --receipt "$RUNNER_TEMP" \
             --output "$RUNNER_TEMP/g1-reviewed" \

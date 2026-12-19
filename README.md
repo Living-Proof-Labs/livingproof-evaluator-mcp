@@ -3,7 +3,7 @@
 [Read the published manual](https://docs.livingprooflabs.com/livingproof-evaluator-mcp/).
 
 The MCP evaluator lets a human and an AI assistant review a saved Living Proof
-run without rerunning the trial or changing its original verdict. See
+run without rerunning the trial or rewriting its original evidence. See
 [human review submissions](docs/human-review-submission.md) for the GitHub
 workflow, approval step, and receipt.
 
@@ -174,8 +174,34 @@ receipts without `accepted-review.json` are not imported. The workflow verifies
 the GitHub caller separately from the optional, self-reported
 `assisting_client`.
 
-Each accepted request becomes its own non-grading result, for example
+Each accepted request becomes its own result, for example
 **aroller + ChatGPT** and **aroller + Claude**. The exact rationale, Markdown,
 and image bytes stay in linked evaluator files. The original saved Results
-and verdict do not change. Automatic publication and inline rendering of
+stay byte-identical.
+
+## How reviews take part in the run grade
+
+Saved review revisions are graded by Living Proof Verifier
+(`livingproof-verifier grade-revision`, Verifier 20.14.0 or later, with
+Living Proof Results 4.8.0 or later):
+
+- The **AI Agent** offer is instructional: it is saved with
+  `participation: "instructional"` and no `verdict`, so it never grades the run.
+- An approved `PASS` or `FAIL` review accepted from the configured submission
+  workflow is saved with `participation: "grading"`. An approved `ADVISORY`
+  review is saved with `participation: "advisory"` and never changes the grade.
+- Each revision keeps the original automated grade as `automated_verdict` and
+  records the SHA-256 of the revision it continues as `predecessor_sha256`.
+  Its overall `verdict` is the lowest of `automated_verdict` and every approved
+  grading review (`FAIL` < `INCONCLUSIVE` < `PASS`). An approved `FAIL` on an
+  automated `PASS` run therefore publishes a new revision graded `FAIL`, while
+  the original `PASS` and all original evidence stay visible and unchanged.
+- Reviews recorded before this change have no `participation`. They stay
+  non-grading in later revisions, and published revisions are never rewritten.
+
+The static `run/<run id>/index.html` page shows the revision's overall
+`verdict`, and adds the original automated verdict when the two differ.
+Checks that a revision continues the original run compare the original
+automated verdict, artifacts, and evaluator rows rather than requiring the
+overall verdict to stay the same. Automatic publication and inline rendering of
 the submitted Markdown and images are not part of this first pass.

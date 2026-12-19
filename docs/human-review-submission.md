@@ -4,7 +4,7 @@
 
 A human and an assistant review one saved run. The human approves the exact
 payload, and the assistant submits it to the GitHub repository that owns
-the results. The original verdict and trial evidence do not change.
+the results. The original trial evidence does not change.
 
 ## Configure a review destination
 
@@ -122,7 +122,7 @@ assembly environment. Extract the artifact and serve the directory, for example
 with `python -m http.server --bind 127.0.0.1 8000`. Open the report and select
 **AI Agent**. In a published PR or release report, the panel opens an agent
 chat with the run’s direct URL. An approved submission goes to the repository’s
-workflow on `main`; it does not change the recorded verdict. The downloaded
+workflow on `main`. The downloaded
 artifact does not publish Pages.
 
 ## Composing stacked revisions and attaching the offer in a consumer repository

@@ -14,7 +14,7 @@ from tempfile import TemporaryDirectory
 
 from livingproof_results import rebuild_index, run_ids, select_latest_snapshot, verify_run
 
-from livingproof_evaluator_mcp.report_reviews import OFFER, compose
+from livingproof_evaluator_mcp.report_reviews import OFFER, compose, keeps_original_evidence
 from livingproof_evaluator_mcp.review_publication import (
     ORIGINAL,
     SITE,
@@ -110,7 +110,6 @@ def prepare_history(
     cached_artifacts = list(artifacts) if artifacts is not None else list(active_store.artifacts())
     render = assembler or _default_assembler
     root = public_report_root.rstrip("/")
-    verdicts: dict[str, str] = {}
 
     with TemporaryDirectory() as directory:
         work = Path(directory)
@@ -122,7 +121,6 @@ def prepare_history(
         for run_id in ids:
             baseline_dir = results_dir / "runs" / run_id
             baseline_run = verify_run(baseline_dir)
-            verdicts[run_id] = baseline_run.manifest["verdict"]
             target = staged / "runs" / run_id
             reviewed = _latest_revision_dir(
                 active_store,
@@ -135,8 +133,10 @@ def prepare_history(
             )
             if reviewed is not None:
                 reviewed_run = verify_run(reviewed)
-                if reviewed_run.manifest["verdict"] != baseline_run.manifest["verdict"]:
-                    raise ValueError("Reviewed revision changed the saved verdict.")
+                if not keeps_original_evidence(baseline_run, reviewed_run):
+                    raise ValueError(
+                        "Reviewed revision changed the original automated verdict or evidence."
+                    )
                 shutil.copytree(reviewed, target)
             else:
                 run_url = f"{root}/run/{run_id}/" if root else None
@@ -155,7 +155,8 @@ def prepare_history(
         _verify_installed_view(output)
     if root:
         for run_id in ids:
-            write_run_page(output, run_id, verdicts[run_id])
+            shown = json.loads((output / "runs" / run_id / "run.json").read_bytes())
+            write_run_page(output, run_id, shown["verdict"], shown.get("automated_verdict"))
     return ids
 
 
