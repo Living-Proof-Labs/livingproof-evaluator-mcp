@@ -1,7 +1,7 @@
 # Living Proof MCP evaluator
 
 Review a saved run with an AI assistant and submit the human's evaluation.
-The original trial and verdict stay unchanged.
+The original trial and its evidence stay unchanged.
 
 - [Human review submission](human-review-submission.md)
 - [Validate a submission without recording it](review-dry-run.md)

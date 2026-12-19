@@ -105,18 +105,36 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          uv run --no-project --python 3.12 --with . --with livingproof-results==4.7.1 \
-            --with livingproof-verifier==20.13.0 python -m livingproof_evaluator_mcp.review_handoff \
+          uv run --no-project --python 3.12 --with . --with livingproof-results==4.8.0 \
+            --with livingproof-verifier==20.14.0 python -m livingproof_evaluator_mcp.review_handoff \
             consume --data "$RUNNER_TEMP/reviewed-results" --work "$RUNNER_TEMP/review-handoff"
+      # The Results Action's lock pins livingproof-results 4.7.1, which rejects the
+      # new revision fields, and its deprecated package-source path drops the
+      # artifact name that a later revision needs. Stage with the same Action
+      # release resolved against livingproof-results 4.8.0, then upload.
+      - name: Stage the verified Results revision
+        id: results-stage
+        if: steps.revision.outputs.snapshot != ''
+        env:
+          RUN_ID: ${{ steps.revision.outputs.run_id }}
+          SNAPSHOT: ${{ steps.revision.outputs.snapshot }}
+        run: >-
+          uvx --from livingproof-results-github-actions==4.6.3
+          livingproof-results-github-actions stage
+          --source "$RUNNER_TEMP/reviewed-results"
+          --output "$RUNNER_TEMP/reviewed-results-stage"
+          --run-id "$RUN_ID"
+          --artifact-name "livingproof-results-$SNAPSHOT"
+          --github-output "$GITHUB_OUTPUT"
       - name: Save the verified Results revision
         id: results
         if: steps.revision.outputs.snapshot != ''
-        uses: Living-Proof-Labs/livingproof-results-github-actions@58773e50ad6570ddcef11c39423e5762540ed2b0 # v4.6.3
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          source: ${{ runner.temp }}/reviewed-results
-          run-id: ${{ steps.revision.outputs.run_id }}
-          artifact-name: livingproof-results-${{ steps.revision.outputs.snapshot }}
+          name: ${{ steps.results-stage.outputs.artifact-name }}
+          path: ${{ runner.temp }}/reviewed-results-stage
           retention-days: 90
+          if-no-files-found: error
 
   report:
     name: Render the saved mock run
@@ -151,17 +169,22 @@ jobs:
             echo "artifact-id=$SAVED_ARTIFACT_ID" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          uv run --no-project --python 3.12 --with . --with livingproof-results==4.7.1 \
+          uv run --no-project --python 3.12 --with . --with livingproof-results==4.8.0 \
             python -c 'import sys; from livingproof_evaluator_mcp.cli import evaluator_mcp; sys.argv[0] = "evaluator-mcp"; evaluator_mcp()' compose-review-run \
             --run "$saved" --output "$RUNNER_TEMP/mock-offer/runs/$RUN_ID" \
             --submission-workflow "https://github.com/$GITHUB_REPOSITORY/actions/workflows/submit-review.yml"
-          uv run --no-project --python 3.12 --with livingproof-results==4.7.1 python -c \
+          uv run --no-project --python 3.12 --with livingproof-results==4.8.0 python -c \
             'import os; from pathlib import Path; from livingproof_results import rebuild_index; rebuild_index(Path(os.environ["RUNNER_TEMP"]) / "mock-offer")'
       - name: Save the report copy of the initial mock run
         id: offer-saved
         if: steps.offer.outputs.artifact-id == ''
         uses: Living-Proof-Labs/livingproof-results-github-actions@58773e50ad6570ddcef11c39423e5762540ed2b0 # v4.6.3
         with:
+          # The offer copy stores the instructional ai-agent entry (participation,
+          # no verdict), which only livingproof-results >= 4.8.0 accepts. This
+          # Action's lock still pins livingproof-results 4.7.1, so stage with the
+          # same Action release resolved against livingproof-results 4.8.0.
+          package-source: livingproof-results-github-actions==4.6.3
           source: ${{ runner.temp }}/mock-offer
           run-id: ${{ env.RUN_ID }}
           artifact-name: mcp-mock-report-input-${{ env.RUN_ID }}-r1
@@ -172,7 +195,7 @@ jobs:
         with:
           target: ${{ github.repository }}#${{ steps.offer.outputs.artifact-id || steps.offer-saved.outputs.artifact-id }}
           image: ${{ env.RUNTIME }}
-          results-version: '4.7.1'
+          results-version: '4.8.0'
           packages: livingproof-evaluator-mcp=2.6.2
           output: ${{ runner.temp }}/mock-report
           artifact-name: mock-report-${{ needs.revision.outputs.run-id || needs.verify.outputs.run-id }}-r${{ needs.revision.outputs.revision || '1' }}
@@ -215,8 +238,8 @@ jobs:
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
       - name: Prove two accepted receipts, replay and a bad digest without a rerun
         run: |
-          uv run --no-project --python 3.12 --with . --with livingproof-results==4.7.1 \
-            --with livingproof-verifier==20.13.0 python tools/prove-mock-review-handoff.py \
+          uv run --no-project --python 3.12 --with . --with livingproof-results==4.8.0 \
+            --with livingproof-verifier==20.14.0 python tools/prove-mock-review-handoff.py \
             --original "$RUNNER_TEMP/proof-original/runs/$RUN_ID" \
             --output "$RUNNER_TEMP/proof"
       - name: Save A's original under the isolated History proof prefix
@@ -230,7 +253,7 @@ jobs:
       - name: Create a second mock run for the History proof
         id: other-history
         run: |
-          uv run --no-project --python 3.12 --with livingproof-results==4.7.1 python - <<'PY'
+          uv run --no-project --python 3.12 --with livingproof-results==4.8.0 python - <<'PY'
           import os
           from pathlib import Path
 
@@ -252,21 +275,31 @@ jobs:
           run-id: ${{ steps.other-history.outputs.run-id }}
           artifact-name: ${{ env.HISTORY_PROOF_PREFIX }}b-r1
           retention-days: 7
-      - name: Stage and save the synthetic proof
+      # Same staging constraint as the revision job: graded revisions need
+      # livingproof-results >= 4.8.0 and an explicit artifact name.
+      - name: Stage the synthetic proof
+        run: >-
+          uvx --from livingproof-results-github-actions==4.6.3
+          livingproof-results-github-actions stage
+          --source "$RUNNER_TEMP/proof/results"
+          --output "$RUNNER_TEMP/proof-stage"
+          --run-id "$RUN_ID"
+          --artifact-name "${HISTORY_PROOF_PREFIX}a-r3"
+      - name: Save the synthetic proof
         id: result
-        uses: Living-Proof-Labs/livingproof-results-github-actions@58773e50ad6570ddcef11c39423e5762540ed2b0 # v4.6.3
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          source: ${{ runner.temp }}/proof/results
-          run-id: ${{ env.RUN_ID }}
-          artifact-name: ${{ env.HISTORY_PROOF_PREFIX }}a-r3
+          name: ${{ env.HISTORY_PROOF_PREFIX }}a-r3
+          path: ${{ runner.temp }}/proof-stage
           retention-days: 7
+          if-no-files-found: error
       - name: Render the exact synthetic proof artifact with the released MCP view
         uses: Living-Proof-Labs/report-action@0e3e0089209bdf3deb60edc04254570b21bf3dee # v1.10.4
         with:
           target: ${{ github.repository }}#${{ steps.result.outputs.artifact-id }}
           image: ghcr.io/living-proof-labs/livingproof
           image-version: '17.0.15'
-          results-version: '4.7.1'
+          results-version: '4.8.0'
           packages: livingproof-evaluator-mcp=2.6.2
           output: ${{ runner.temp }}/proof-report
           artifact-name: mcp-synthetic-proof-report-${{ github.run_id }}-${{ github.run_attempt }}
@@ -295,7 +328,7 @@ jobs:
           ORIGINAL="$RUNNER_TEMP/history-proof-original"
           load() {
             uvx --from livingproof-results-github-actions==4.6.3 \
-              --with livingproof-results==4.7.1 \
+              --with livingproof-results==4.8.0 \
               livingproof-results-github-actions load "$@"
           }
           if ! load "$GITHUB_REPOSITORY" --workflow "$WORKFLOW_FILE" \
