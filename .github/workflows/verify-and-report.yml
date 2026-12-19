@@ -108,17 +108,33 @@ jobs:
           uv run --no-project --python 3.12 --with . --with livingproof-results==4.8.0 \
             --with livingproof-verifier==20.14.0 python -m livingproof_evaluator_mcp.review_handoff \
             consume --data "$RUNNER_TEMP/reviewed-results" --work "$RUNNER_TEMP/review-handoff"
+      # The Results Action's lock pins livingproof-results 4.7.1, which rejects the
+      # new revision fields, and its deprecated package-source path drops the
+      # artifact name that a later revision needs. Stage with the same Action
+      # release resolved against livingproof-results 4.8.0, then upload.
+      - name: Stage the verified Results revision
+        id: results-stage
+        if: steps.revision.outputs.snapshot != ''
+        env:
+          RUN_ID: ${{ steps.revision.outputs.run_id }}
+          SNAPSHOT: ${{ steps.revision.outputs.snapshot }}
+        run: >-
+          uvx --from livingproof-results-github-actions==4.6.3
+          livingproof-results-github-actions stage
+          --source "$RUNNER_TEMP/reviewed-results"
+          --output "$RUNNER_TEMP/reviewed-results-stage"
+          --run-id "$RUN_ID"
+          --artifact-name "livingproof-results-$SNAPSHOT"
+          --github-output "$GITHUB_OUTPUT"
       - name: Save the verified Results revision
         id: results
         if: steps.revision.outputs.snapshot != ''
-        uses: Living-Proof-Labs/livingproof-results-github-actions@58773e50ad6570ddcef11c39423e5762540ed2b0 # v4.6.3
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          source: ${{ runner.temp }}/reviewed-results
-          run-id: ${{ steps.revision.outputs.run_id }}
-          artifact-name: livingproof-results-${{ steps.revision.outputs.snapshot }}
-          # Reviewed revisions need livingproof-results >= 4.8.0 (see the report job).
-          package-source: livingproof-results-github-actions==4.6.3
+          name: ${{ steps.results-stage.outputs.artifact-name }}
+          path: ${{ runner.temp }}/reviewed-results-stage
           retention-days: 90
+          if-no-files-found: error
 
   report:
     name: Render the saved mock run
@@ -259,17 +275,24 @@ jobs:
           run-id: ${{ steps.other-history.outputs.run-id }}
           artifact-name: ${{ env.HISTORY_PROOF_PREFIX }}b-r1
           retention-days: 7
-      - name: Stage and save the synthetic proof
+      # Same staging constraint as the revision job: graded revisions need
+      # livingproof-results >= 4.8.0 and an explicit artifact name.
+      - name: Stage the synthetic proof
+        run: >-
+          uvx --from livingproof-results-github-actions==4.6.3
+          livingproof-results-github-actions stage
+          --source "$RUNNER_TEMP/proof/results"
+          --output "$RUNNER_TEMP/proof-stage"
+          --run-id "$RUN_ID"
+          --artifact-name "${HISTORY_PROOF_PREFIX}a-r3"
+      - name: Save the synthetic proof
         id: result
-        uses: Living-Proof-Labs/livingproof-results-github-actions@58773e50ad6570ddcef11c39423e5762540ed2b0 # v4.6.3
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          # Graded review revisions store participation, automated_verdict and
-          # predecessor_sha256, which only livingproof-results >= 4.8.0 accepts.
-          package-source: livingproof-results-github-actions==4.6.3
-          source: ${{ runner.temp }}/proof/results
-          run-id: ${{ env.RUN_ID }}
-          artifact-name: ${{ env.HISTORY_PROOF_PREFIX }}a-r3
+          name: ${{ env.HISTORY_PROOF_PREFIX }}a-r3
+          path: ${{ runner.temp }}/proof-stage
           retention-days: 7
+          if-no-files-found: error
       - name: Render the exact synthetic proof artifact with the released MCP view
         uses: Living-Proof-Labs/report-action@0e3e0089209bdf3deb60edc04254570b21bf3dee # v1.10.4
         with:
