@@ -28,7 +28,7 @@ _REFUSED_LINK_TYPES = frozenset(
     {"text/html", "application/xhtml+xml", "image/svg+xml", "text/xml", "application/xml"}
 )
 _SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*:")
-_ESCAPABLE = set("\\`*_{}[]()#+-.!~|>\"'")
+_ESCAPABLE = set("\\`*_{}[]()#+-.!~|<>\"'")
 
 
 def _media_type(value: object) -> str:
@@ -41,9 +41,21 @@ def _has_control(text: str) -> bool:
     return any(ord(ch) < 0x20 or ord(ch) == 0x7F for ch in text)
 
 
+def is_canonical_relative_path(path: str) -> bool:
+    if not path or path.startswith("/") or "\\" in path or "?" in path or "#" in path:
+        return False
+    if _has_control(path):
+        return False
+    parts = path.split("/")
+    return all(part not in ("", ".", "..") for part in parts)
+
+
 def is_raster_image_artifact(artifact: Mapping[str, object]) -> bool:
     path = artifact.get("path")
     if not isinstance(path, str) or not path:
+        return False
+    # Refuse active document suffixes even if media_type claims a raster image.
+    if path.lower().endswith(_REFUSED_LINK_EXTS):
         return False
     media = _media_type(artifact.get("media_type"))
     if media in _SAFE_RASTER_TYPES:
@@ -51,7 +63,7 @@ def is_raster_image_artifact(artifact: Mapping[str, object]) -> bool:
     return media in ("", "application/octet-stream") and path.lower().endswith(_SAFE_RASTER_EXTS)
 
 
-def _is_safe_linkable(artifact: Mapping[str, object]) -> bool:
+def is_safe_linkable_artifact(artifact: Mapping[str, object]) -> bool:
     path = artifact.get("path")
     if not isinstance(path, str) or not path:
         return False
@@ -61,7 +73,13 @@ def _is_safe_linkable(artifact: Mapping[str, object]) -> bool:
 
 
 def _safe_external_url(raw: str) -> str | None:
-    if not raw or len(raw) > _MAX_URL_LENGTH or _has_control(raw):
+    if (
+        not raw
+        or raw != raw.strip()
+        or len(raw) > _MAX_URL_LENGTH
+        or _has_control(raw)
+        or not re.match(r"^https?://", raw, re.IGNORECASE)
+    ):
         return None
     parsed = urlsplit(raw)
     if parsed.scheme.lower() not in ("https", "http") or not parsed.hostname:
@@ -118,6 +136,26 @@ def _is_word(ch: str | None) -> bool:
     return ch is not None and ch.isalnum() and ord(ch) < 128
 
 
+def _find_matching_backticks(text: str, open_start: int) -> tuple[int, int, int] | None:
+    length = len(text)
+    tick_len = 0
+    while open_start + tick_len < length and text[open_start + tick_len] == "`":
+        tick_len += 1
+    needle = "`" * tick_len
+    search = open_start + tick_len
+    while search < length:
+        at = text.find(needle, search)
+        if at < 0:
+            return None
+        end = at + tick_len
+        while end < length and text[end] == "`":
+            end += 1
+        if end - at == tick_len:
+            return at, end, tick_len
+        search = end
+    return None
+
+
 def _parse_target(text: str, start: int) -> tuple[str, str | None, int] | None:
     if start >= len(text) or text[start] != "(":
         return None
@@ -166,17 +204,17 @@ def _parse_target(text: str, start: int) -> tuple[str, str | None, int] | None:
         i += 1
     title: str | None = None
     if i < len(text) and text[i] in ('"', "'"):
-        quote = text[i]
+        quote_ch = text[i]
         i += 1
         title_parts: list[str] = []
-        while i < len(text) and text[i] != quote:
+        while i < len(text) and text[i] != quote_ch:
             if text[i] == "\\" and i + 1 < len(text):
                 title_parts.append(text[i + 1])
                 i += 2
             else:
                 title_parts.append(text[i])
                 i += 1
-        if i >= len(text) or text[i] != quote:
+        if i >= len(text) or text[i] != quote_ch:
             return None
         title = "".join(title_parts)
         i += 1
@@ -187,60 +225,52 @@ def _parse_target(text: str, start: int) -> tuple[str, str | None, int] | None:
     return "".join(dest_parts), title, i + 1
 
 
-def _find_closing_bracket(text: str, start: int) -> int:
-    depth = 0
-    i = start
-    while i < len(text):
+def _compute_matching_brackets(text: str) -> dict[int, int]:
+    """Single O(n) pass matching `[` to `]`, skipping escapes and exact code spans."""
+    matches: dict[int, int] = {}
+    stack: list[int] = []
+    i = 0
+    length = len(text)
+    while i < length:
         ch = text[i]
-        if ch == "\\" and i + 1 < len(text):
+        if ch == "\\" and i + 1 < length:
             i += 2
             continue
         if ch == "`":
-            tick_len = 0
-            while i + tick_len < len(text) and text[i + tick_len] == "`":
-                tick_len += 1
-            close = text.find("`" * tick_len, i + tick_len)
-            i = close + tick_len if close >= 0 else i + tick_len
+            span = _find_matching_backticks(text, i)
+            if span is not None:
+                i = span[1]
+                continue
+            while i < length and text[i] == "`":
+                i += 1
             continue
         if ch == "[":
-            depth += 1
-        elif ch == "]":
-            depth -= 1
-            if depth == 0:
-                return i
+            stack.append(i)
+        elif ch == "]" and stack:
+            matches[stack.pop()] = i
         i += 1
-    return -1
+    return matches
 
 
 def _find_closing_delim(text: str, start: int, marker: str, word_boundary: bool) -> int:
     i = start
     mlen = len(marker)
-    while i < len(text):
-        if text[i] == "\\" and i + 1 < len(text):
+    length = len(text)
+    while i < length:
+        if text[i] == "\\" and i + 1 < length:
             i += 2
             continue
         if text[i] == "`":
-            tick_len = 0
-            while i + tick_len < len(text) and text[i + tick_len] == "`":
-                tick_len += 1
-            search = i + tick_len
-            found = -1
-            while search < len(text):
-                at = text.find("`" * tick_len, search)
-                if at < 0:
-                    break
-                end = at + tick_len
-                while end < len(text) and text[end] == "`":
-                    end += 1
-                if end - at == tick_len:
-                    found = end
-                    break
-                search = end
-            i = found if found >= 0 else i + tick_len
+            span = _find_matching_backticks(text, i)
+            if span is not None:
+                i = span[1]
+            else:
+                while i < length and text[i] == "`":
+                    i += 1
             continue
         if text.startswith(marker, i):
             prev = text[i - 1] if i > 0 else None
-            nxt = text[i + mlen] if i + mlen < len(text) else None
+            nxt = text[i + mlen] if i + mlen < length else None
             if (
                 prev not in (" ", "\t", "\n")
                 and (not word_boundary or not _is_word(nxt))
@@ -248,11 +278,27 @@ def _find_closing_delim(text: str, start: int, marker: str, word_boundary: bool)
             ):
                 return i
             if mlen == 1 and nxt == marker:
-                while i < len(text) and text[i] == marker:
+                while i < length and text[i] == marker:
                     i += 1
                 continue
         i += 1
     return -1
+
+
+def _parse_standalone_image(text: str) -> tuple[str, str, str | None] | None:
+    stripped = text.strip()
+    if not stripped.startswith("!["):
+        return None
+    brackets = _compute_matching_brackets(stripped)
+    close_b = brackets.get(1)
+    if close_b is None:
+        return None
+    target = _parse_target(stripped, close_b + 1)
+    if target is None or target[2] != len(stripped):
+        return None
+    dest, title, _ = target
+    alt = stripped[2:close_b].replace(r"\]", "]").replace(r"\[", "[")
+    return dest, alt, title
 
 
 def _is_hr(line: str) -> bool:
@@ -329,17 +375,27 @@ def _match_list(line: str) -> tuple[int, bool, int, int] | None:
 
 
 def _split_cells(line: str) -> list[str]:
-    trimmed = line.strip()
-    trimmed = trimmed.removeprefix("|")
+    trimmed = line.strip().removeprefix("|")
     if trimmed.endswith("|") and not trimmed.endswith("\\|"):
         trimmed = trimmed[:-1]
     cells: list[str] = []
     cur: list[str] = []
     i = 0
-    while i < len(trimmed):
-        if trimmed[i] == "\\" and i + 1 < len(trimmed) and trimmed[i + 1] == "|":
+    length = len(trimmed)
+    while i < length:
+        if trimmed[i] == "\\" and i + 1 < length and trimmed[i + 1] == "|":
             cur.append("|")
             i += 2
+        elif trimmed[i] == "`":
+            span = _find_matching_backticks(trimmed, i)
+            if span is not None:
+                cur.append(trimmed[i : span[1]])
+                i = span[1]
+            else:
+                start = i
+                while i < length and trimmed[i] == "`":
+                    i += 1
+                cur.append(trimmed[start:i])
         elif trimmed[i] == "|":
             cells.append("".join(cur).strip())
             cur = []
@@ -359,7 +415,7 @@ def _table_align(line: str, expected: int) -> list[str] | None:
         return None
     aligns: list[str] = []
     for cell in cells:
-        if not re.fullmatch(r":?-{3,}:?", cell):
+        if not re.fullmatch(r":?-{1,}:?", cell):
             return None
         if cell.startswith(":") and cell.endswith(":"):
             aligns.append("center")
@@ -402,33 +458,55 @@ class _Renderer:
     def _href(self, path: str) -> str:
         return f"{self.folder_prefix}/{quote(path, safe='/')}"
 
-    def _render_image(self, src: str, alt: str, title: str | None, *, inline: bool) -> str:
+    def _render_image(
+        self,
+        src: str,
+        alt: str,
+        title: str | None,
+        *,
+        inline: bool,
+        in_link: bool = False,
+    ) -> str:
         resolved = _resolve_relative_path(self.base_path, src)
         artifact = self.own_outputs.get(resolved) if resolved else None
         if artifact is None or not is_raster_image_artifact(artifact):
             note = f"[Image omitted: {alt}]" if alt else "[Image omitted]"
             return f"<em>{escape(note)}</em>"
         path = str(artifact["path"])
+        if not is_canonical_relative_path(path):
+            note = f"[Image omitted: {alt}]" if alt else "[Image omitted]"
+            return f"<em>{escape(note)}</em>"
         self.rendered_images.add(path)
         url = _attr(self._href(path))
         name = _file_name(path)
         alt_text = alt or str(artifact.get("title") or name)
         title_attr = f' title="{_attr(title)}"' if title else ""
-        caption = f"{escape(alt)} · " if alt else ""
-        caption += f'<a href="{url}" title="{_attr(path)}">Original file: {escape(name)}</a>'
-        if inline:
-            return (
-                f'<span><img src="{url}" alt="{_attr(alt_text)}"{title_attr}>'
-                f" <span>{caption}</span></span>"
+        can_link = not in_link and is_safe_linkable_artifact(artifact)
+        caption_parts: list[str] = []
+        if alt:
+            caption_parts.append(escape(alt))
+        if can_link:
+            caption_parts.append(
+                f'<a href="{url}" title="{_attr(path)}">Original file: {escape(name)}</a>'
             )
-        return (
-            f'<figure><img src="{url}" alt="{_attr(alt_text)}"{title_attr}>'
-            f"<figcaption>{caption}</figcaption></figure>"
-        )
+        caption = " · ".join(caption_parts)
+        if inline:
+            tail = f" <span>{caption}</span>" if caption else ""
+            return f'<span><img src="{url}" alt="{_attr(alt_text)}"{title_attr}>{tail}</span>'
+        cap_el = f"<figcaption>{caption}</figcaption>" if caption else ""
+        return f'<figure><img src="{url}" alt="{_attr(alt_text)}"{title_attr}>{cap_el}</figure>'
 
-    def render_inlines(self, text: str, *, allow_links: bool = True, depth: int = 0) -> str:
+    def render_inlines(
+        self,
+        text: str,
+        *,
+        allow_links: bool = True,
+        in_link: bool = False,
+        depth: int = 0,
+    ) -> str:
         if depth >= _MAX_DEPTH:
             return escape(text)
+        brackets = _compute_matching_brackets(text)
         out: list[str] = []
         missing: set[str] = set()
         i = 0
@@ -445,7 +523,7 @@ class _Renderer:
                     i += 2
                     continue
             if ch == "\n":
-                if out and out[-1] == " " and len(out) >= 2 and out[-2] == " ":
+                if len(out) >= 2 and out[-1] == " " and out[-2] == " ":
                     while out and out[-1] == " ":
                         out.pop()
                     out.append("<br>")
@@ -454,23 +532,9 @@ class _Renderer:
                 i += 1
                 continue
             if ch == "`":
-                tick_len = 0
-                while i + tick_len < length and text[i + tick_len] == "`":
-                    tick_len += 1
-                search = i + tick_len
-                close_at = -1
-                while search < length:
-                    at = text.find("`" * tick_len, search)
-                    if at < 0:
-                        break
-                    end = at + tick_len
-                    while end < length and text[end] == "`":
-                        end += 1
-                    if end - at == tick_len:
-                        close_at = at
-                        break
-                    search = end
-                if close_at >= 0:
+                span = _find_matching_backticks(text, i)
+                if span is not None:
+                    close_at, end, tick_len = span
                     code = text[i + tick_len : close_at].replace("\n", " ")
                     if (
                         len(code) >= 2
@@ -480,33 +544,44 @@ class _Renderer:
                     ):
                         code = code[1:-1]
                     out.append(f"<code>{escape(code)}</code>")
-                    i = close_at + tick_len
+                    i = end
                     continue
-                out.append(escape("`" * tick_len))
-                i += tick_len
+                start = i
+                while i < length and text[i] == "`":
+                    i += 1
+                out.append(escape(text[start:i]))
                 continue
             if ch == "!" and i + 1 < length and text[i + 1] == "[":
-                close_b = _find_closing_bracket(text, i + 1)
-                if close_b >= 0:
+                close_b = brackets.get(i + 1)
+                if close_b is not None:
                     target = _parse_target(text, close_b + 1)
                     if target is not None:
                         dest, title, end = target
                         out.append(
-                            self._render_image(dest, text[i + 2 : close_b], title, inline=True)
+                            self._render_image(
+                                dest,
+                                text[i + 2 : close_b],
+                                title,
+                                inline=True,
+                                in_link=in_link,
+                            )
                         )
                         i = end
                         continue
             if allow_links and ch == "[":
-                close_b = _find_closing_bracket(text, i)
-                if close_b >= 0:
+                close_b = brackets.get(i)
+                if close_b is not None:
                     target = _parse_target(text, close_b + 1)
                     if target is not None:
                         dest, title, end = target
-                        label = self.render_inlines(
-                            text[i + 1 : close_b], allow_links=False, depth=depth + 1
-                        )
                         external = _safe_external_url(dest)
                         if external is not None:
+                            label = self.render_inlines(
+                                text[i + 1 : close_b],
+                                allow_links=False,
+                                in_link=True,
+                                depth=depth + 1,
+                            )
                             t_attr = f' title="{_attr(title)}"' if title else ""
                             out.append(
                                 f'<a href="{_attr(external)}" target="_blank"'
@@ -515,13 +590,29 @@ class _Renderer:
                         else:
                             resolved = _resolve_relative_path(self.base_path, dest)
                             artifact = self.own_outputs.get(resolved) if resolved else None
-                            if artifact is not None and _is_safe_linkable(artifact):
+                            if (
+                                artifact is not None
+                                and is_safe_linkable_artifact(artifact)
+                                and is_canonical_relative_path(str(artifact["path"]))
+                            ):
                                 path = str(artifact["path"])
+                                label = self.render_inlines(
+                                    text[i + 1 : close_b],
+                                    allow_links=False,
+                                    in_link=True,
+                                    depth=depth + 1,
+                                )
                                 t_attr = f' title="{_attr(title or path)}"'
                                 out.append(
                                     f'<a href="{_attr(self._href(path))}"{t_attr}>{label}</a>'
                                 )
                             else:
+                                label = self.render_inlines(
+                                    text[i + 1 : close_b],
+                                    allow_links=False,
+                                    in_link=in_link,
+                                    depth=depth + 1,
+                                )
                                 out.append(label)
                         i = end
                         continue
@@ -544,6 +635,7 @@ class _Renderer:
                         inner = self.render_inlines(
                             text[i + len(marker) : close],
                             allow_links=allow_links,
+                            in_link=in_link,
                             depth=depth + 1,
                         )
                         tag = "del" if ch == "~" else ("strong" if is_double else "em")
@@ -551,6 +643,9 @@ class _Renderer:
                         i = close + len(marker)
                         continue
                     missing.add(marker)
+                    out.append(escape(marker))
+                    i += len(marker)
+                    continue
             out.append(escape(ch))
             i += 1
         return "".join(out)
@@ -582,7 +677,8 @@ class _Renderer:
             heading = _match_heading(line)
             if heading is not None:
                 level, text = heading
-                tag = f"h{min(level + 2, 6)}"
+                # Sit beneath h2 Evaluations and h3 file heading.
+                tag = f"h{min(level + 3, 6)}"
                 parts.append(f"<{tag}>{self.render_inlines(text)}</{tag}>")
                 i += 1
                 continue
@@ -654,16 +750,16 @@ class _Renderer:
                     i += 2
                     head_html = []
                     for cell, align in zip(header_cells, aligns, strict=True):
-                        style = f' style="text-align:{align}"' if align else ""
-                        head_html.append(f'<th scope="col"{style}>{self.render_inlines(cell)}</th>')
+                        cls = f' class="md-align-{align}"' if align else ""
+                        head_html.append(f'<th scope="col"{cls}>{self.render_inlines(cell)}</th>')
                     body_rows: list[str] = []
                     while i < total and lines[i].strip() and "|" in lines[i]:
                         cells = _split_cells(lines[i])
                         row_html = []
                         for col, align in enumerate(aligns):
-                            style = f' style="text-align:{align}"' if align else ""
+                            cls = f' class="md-align-{align}"' if align else ""
                             cell_text = cells[col] if col < len(cells) else ""
-                            row_html.append(f"<td{style}>{self.render_inlines(cell_text)}</td>")
+                            row_html.append(f"<td{cls}>{self.render_inlines(cell_text)}</td>")
                         body_rows.append(f"<tr>{''.join(row_html)}</tr>")
                         i += 1
                     tbody = f"<tbody>{''.join(body_rows)}</tbody>" if body_rows else ""
@@ -677,16 +773,10 @@ class _Renderer:
                 para.append(lines[i])
                 i += 1
             joined = "\n".join(para)
-            standalone = re.fullmatch(
-                r'\s*!\[([^\]]*)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)\s*',
-                joined,
-            )
-            if standalone:
-                parts.append(
-                    self._render_image(
-                        standalone.group(2), standalone.group(1), standalone.group(3), inline=False
-                    )
-                )
+            standalone = _parse_standalone_image(joined)
+            if standalone is not None:
+                dest, alt, title = standalone
+                parts.append(self._render_image(dest, alt, title, inline=False))
             else:
                 parts.append(f"<p>{self.render_inlines(joined)}</p>")
         return "".join(parts)
