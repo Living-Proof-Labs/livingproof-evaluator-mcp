@@ -149,6 +149,9 @@ def main():
         accepted = receive(os.environ, event, Path(os.environ["RUNNER_TEMP"]))
     except (KeyError, OSError, ValueError) as exc:
         raise SystemExit(f"Review submission rejected: {exc}") from exc
+    if output := os.environ.get("GITHUB_OUTPUT"):
+        with open(output, "a", encoding="utf-8") as handle:
+            handle.write(f"accepted={'true' if accepted else 'false'}\n")
     if accepted:
         print("Recorded the review submission. The saved run was not changed.")
     else:

@@ -29,6 +29,85 @@ receipt from that configured workflow only when it matches the reviewed
 Production attachment and republication still depend on the Results resolver
 and Verifier's validation and indexing of the updated snapshot.
 
+## Reusable intake Action
+
+The intake is packaged as the composite Action
+`.github/actions/human-evaluation-intake` in this repository. A consuming
+repository checks in a minimal `workflow_dispatch` wrapper at
+`.github/workflows/submit-review.yml` on `main` and calls the Action pinned to a
+full commit SHA of a release. The wrapper declares the same
+`workflow_dispatch` inputs as this repository's `submit-review.yml`
+(`dry_run`, `run_id`, `run_sha256`, `request_id`, `verdict`, `rationale`,
+`assisting_client`, `review_bundle`) and keeps the trigger and repository
+permissions visible:
+
+```yaml
+# .github/workflows/submit-review.yml in the consuming repository
+name: Receive a human evaluation
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Validate without saving a review.
+        required: false
+        type: boolean
+        default: false
+      run_id:
+        description: Living Proof Results run ID
+        required: true
+        type: string
+      run_sha256:
+        description: SHA-256 of the saved run.json bytes shown to the reviewer
+        required: true
+        type: string
+      request_id:
+        description: Review request ID
+        required: true
+        type: string
+      verdict:
+        description: The user-approved verdict.
+        required: true
+        type: choice
+        options: [PASS, FAIL, ADVISORY]
+      rationale:
+        description: The user-approved rationale, saved verbatim.
+        required: true
+        type: string
+      assisting_client:
+        description: "Optional assisting client: dot, chatgpt, claude, grok, or antigravity."
+        required: false
+        type: string
+      review_bundle:
+        description: "Optional base64 ZIP: one Markdown review and small images."
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  record:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: Living-Proof-Labs/livingproof-evaluator-mcp/.github/actions/human-evaluation-intake@<commit-sha>
+```
+
+The Action installs the `livingproof-evaluator-mcp` package from its own pinned
+commit and runs the tested `livingproof evaluator-mcp receive-review` command,
+so the Action pin is the intake version. It needs no checkout of this
+repository and does not depend on this repository's name, a personal actor
+allowlist, or fixture IDs. The receiver trusts GitHub's authenticated caller
+metadata for the consuming repository.
+
+An accepted review is retained as the `accepted-review-<workflow run id>`
+artifact in the consuming repository, containing `submitted-payload.json`,
+`accepted-review.json`, and any `review-bundle/` files. A dry run validates the
+caller and payload and records nothing. A rejected request fails the job and
+records nothing. The Action exposes an `accepted` output (`true` or `false`).
+The Action does not publish, deploy, or send feedback.
+
 ## Pull request preview
 
 The PR's verification workflow builds a downloadable report preview with a

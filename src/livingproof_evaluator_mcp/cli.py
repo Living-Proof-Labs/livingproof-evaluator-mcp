@@ -23,6 +23,18 @@ def status() -> None:
     )
 
 
+@evaluator_mcp.command("receive-review")
+def receive_review() -> None:
+    """Accept one dispatched human review and write its receipt in the owning repository.
+
+    Reads the workflow_dispatch event and GitHub caller metadata from the runner
+    environment. The receipt stays in the repository that ran the workflow.
+    """
+    from .submit_review import main
+
+    main()
+
+
 @evaluator_mcp.command("compose-review-run")
 @click.option(
     "--run",
