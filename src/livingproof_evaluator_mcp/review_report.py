@@ -2,45 +2,160 @@
 """Build review-ready reports from verified saved runs."""
 
 import argparse
+import base64
 import json
 from hashlib import sha256
 from html import escape
 from importlib.metadata import version
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from urllib.parse import quote
 
 from livingproof_results import rebuild_index, run_ids, verify_run
 
+from livingproof_evaluator_mcp._safe_markdown import (
+    MAX_MARKDOWN_BYTES,
+    is_canonical_relative_path,
+    is_raster_image_artifact,
+    is_safe_linkable_artifact,
+    render_safe_markdown,
+)
 from livingproof_evaluator_mcp.report_reviews import OFFER, compose
+
+_RUN_PAGE_STYLE = (
+    ".md-align-left{text-align:left}"
+    ".md-align-center{text-align:center}"
+    ".md-align-right{text-align:right}"
+)
+_RUN_PAGE_STYLE_HASH = base64.b64encode(sha256(_RUN_PAGE_STYLE.encode("utf-8")).digest()).decode(
+    "ascii"
+)
+
+
+def _render_review_outputs(
+    run_root: Path,
+    folder: str,
+    evaluator_id: str,
+    artifacts: list[dict],
+) -> str:
+    root_resolved = run_root.resolve()
+    own_outputs = {
+        artifact["path"]: artifact
+        for artifact in artifacts
+        if artifact.get("producer") == evaluator_id
+        and artifact.get("role") == "evaluator-output"
+        and isinstance(artifact.get("path"), str)
+        and is_canonical_relative_path(artifact["path"])
+    }
+    markdowns = [
+        artifact
+        for artifact in own_outputs.values()
+        if str(artifact.get("media_type", "")).split(";", 1)[0].strip().lower()
+        in ("text/markdown", "text/x-markdown")
+    ]
+    rendered_images: set[str] = set()
+    sections: list[str] = []
+    for artifact in markdowns:
+        rel_path = artifact["path"]
+        target = (run_root / rel_path).resolve()
+        if not target.is_relative_to(root_resolved) or not target.is_file():
+            continue
+        href = f"{folder}/{quote(rel_path, safe='/')}"
+        name = rel_path.rsplit("/", 1)[-1] or rel_path
+        title = str(artifact.get("title") or name)
+        link = (
+            f' · <a href="{escape(href, quote=True)}" title="{escape(rel_path, quote=True)}">'
+            f"Original file: {escape(name)}</a>"
+            if is_safe_linkable_artifact(artifact)
+            else ""
+        )
+        head = f"<h3>{escape(title)}{link}</h3>"
+        if target.stat().st_size > MAX_MARKDOWN_BYTES:
+            sections.append(
+                f"<section>{head}<p>This Markdown file exceeds the inline display limit "
+                "(256 KiB). Open the original file to read it.</p></section>"
+            )
+            continue
+        with target.open("rb") as handle:
+            raw = handle.read(MAX_MARKDOWN_BYTES + 1)
+        if len(raw) > MAX_MARKDOWN_BYTES:
+            sections.append(
+                f"<section>{head}<p>This Markdown file exceeds the inline display limit "
+                "(256 KiB). Open the original file to read it.</p></section>"
+            )
+            continue
+        html_body, used = render_safe_markdown(
+            raw.decode("utf-8", errors="replace"),
+            base_path=rel_path,
+            folder_prefix=folder,
+            own_outputs=own_outputs,
+        )
+        rendered_images.update(used)
+        sections.append(f"<section>{head}{html_body}</section>")
+
+    for rel_path, artifact in own_outputs.items():
+        if rel_path in rendered_images or not is_raster_image_artifact(artifact):
+            continue
+        href = f"{folder}/{quote(rel_path, safe='/')}"
+        name = rel_path.rsplit("/", 1)[-1] or rel_path
+        title = str(artifact.get("title") or name)
+        link = (
+            f' · <a href="{escape(href, quote=True)}" title="{escape(rel_path, quote=True)}">'
+            f"Original file: {escape(name)}</a>"
+            if is_safe_linkable_artifact(artifact)
+            else ""
+        )
+        sections.append(
+            f'<figure><img src="{escape(href, quote=True)}" alt="{escape(title, quote=True)}">'
+            f"<figcaption>{escape(title)}{link}</figcaption></figure>"
+        )
+    return "".join(sections)
 
 
 def write_run_page(output: Path, run_id: str, verdict: str) -> None:
     """Give the review agent an addressable entry to the saved run and guide."""
     page = output / "run" / run_id / "index.html"
     page.parent.mkdir(parents=True)
-    folder = f"../../runs/{run_id}"
+    safe_run_id = quote(run_id, safe="")
+    folder = f"../../runs/{safe_run_id}"
     offer = f"{folder}/evaluators/ai-agent/output"
     files = output / "runs" / run_id / "evaluators" / "ai-agent" / "output"
-    manifest = escape((files / "source-run.json").read_text(encoding="utf-8"))
+    manifest_text = (files / "source-run.json").read_text(encoding="utf-8")
+    manifest = escape(manifest_text)
     instructions = escape((files / "review-instructions-v3.md").read_text(encoding="utf-8"))
     evaluations = []
     manifest_path = output / "runs" / run_id / "run.json"
-    for entry in json.loads(manifest_path.read_bytes())["evaluators"]:
+    saved_manifest = json.loads(manifest_path.read_bytes())
+    artifacts = list(saved_manifest.get("artifacts", ()))
+    for entry in saved_manifest["evaluators"]:
         evaluator = entry["id"]
         if not evaluator.startswith("human-review-"):
             continue
         relative = f"evaluators/{evaluator}/output/human-review.json"
         record = json.loads((manifest_path.parent / relative).read_bytes())["review"]
+        extras = _render_review_outputs(manifest_path.parent, folder, evaluator, artifacts)
         evaluations.append(
-            f'<li><a href="{escape(folder + "/" + relative)}">{escape(entry["title"])}</a>'
-            f" · {escape(record['verdict'])}: {escape(record['rationale'])}</li>"
+            f'<li><a href="{escape(folder + "/" + quote(relative, safe="/"), quote=True)}">'
+            f"{escape(entry['title'])}</a>"
+            f" · {escape(record['verdict'])}: {escape(record['rationale'])}{extras}</li>"
         )
     reviews = "<h2>Evaluations</h2><ul>" + "".join(evaluations) + "</ul>" if evaluations else ""
+    csp = (
+        "default-src 'none'; img-src 'self'; "
+        f"style-src 'sha256-{_RUN_PAGE_STYLE_HASH}'; "
+        "base-uri 'none'; form-action 'none'"
+    )
+    csp_attr = csp.replace("&", "&amp;").replace('"', "&quot;")
     page.write_text(
         f"""<!doctype html>
 <html lang="en">
+<head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="{csp_attr}">
 <title>Living Proof run {escape(run_id)}</title>
+<style>{_RUN_PAGE_STYLE}</style>
+</head>
+<body>
 <main>
 <h1>Living Proof run {escape(run_id)}</h1>
 <p>Recorded verdict: <strong>{escape(verdict)}</strong></p>
@@ -48,7 +163,7 @@ def write_run_page(output: Path, run_id: str, verdict: str) -> None:
 <li><a href="{offer}/review-instructions-v3.md">Review instructions</a></li>
 <li><a href="{offer}/source-run.json">Original run manifest</a></li>
 <li><a href="{folder}/run.json">Report run manifest and file inventory</a></li>
-<li><a href="../../index.html#run={run_id}">Open interactive report</a></li>
+<li><a href="../../index.html#run={escape(safe_run_id, quote=True)}">Open interactive report</a></li>
 </ul>
 {reviews}
 <h2>Review instructions</h2>
@@ -56,6 +171,7 @@ def write_run_page(output: Path, run_id: str, verdict: str) -> None:
 <h2>Original run manifest</h2>
 <pre>{manifest}</pre>
 </main>
+</body>
 </html>
 """,
         encoding="utf-8",
