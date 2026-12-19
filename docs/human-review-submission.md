@@ -124,3 +124,38 @@ with `python -m http.server --bind 127.0.0.1 8000`. Open the report and select
 chat with the run’s direct URL. An approved submission goes to the repository’s
 workflow on `main`; it does not change the recorded verdict. The downloaded
 artifact does not publish Pages.
+
+## Composing stacked revisions and attaching the offer in a consumer repository
+
+To compose accepted receipts into stacked `livingproof-results-<run id>-r<N>`
+revisions directly inside `submit-review.yml`, pass the optional revision
+inputs to `human-evaluation-intake`:
+
+```yaml
+      - uses: Living-Proof-Labs/livingproof-evaluator-mcp/.github/actions/human-evaluation-intake@<commit-sha>
+        with:
+          public-report-root: https://docs.livingprooflabs.com/<repo>/reports/history
+          original-workflow: .github/workflows/qualify.yml
+          site-prefix: qualification-report-site-
+          report-layout: shared
+```
+
+When `public-report-root` is set and a review is accepted (not a dry run), the
+Action runs `python -m livingproof_evaluator_mcp.review_publication`, exposes
+the `snapshot` output (`<run id>-r<N>`), and retains both the verified
+successor Results artifact (`livingproof-results-<run id>-r<N>`) and the
+reviewed report site (`<site-prefix><run id>-r<N>`). Use `report-layout: shared`
+for a multi-run history viewer (`<root>/run/<run id>/`) or `per-run` (default)
+for per-run report directories (`<root>/<run id>/run/<run id>/`).
+
+To attach the `ai-agent` view and `review-instructions` role to a rendered
+single-run report without modifying the saved `r1` Results or verdict, call
+`.github/actions/attach-review-offer` (passing `image` to run inside a released
+Living Proof container image with no package overrides, or omitting `image` to
+run from the pinned Action commit).
+
+To assemble a multi-run report history that overlays trusted stacked review
+revisions (`r2+`) onto loaded `r1` runs, attaches the `ai-agent` offer to
+unreviewed `r1` runs, and writes static `run/<run id>/index.html` pages, run
+`python -m livingproof_evaluator_mcp.review_history` (or
+`livingproof evaluator-mcp prepare-review-history`).

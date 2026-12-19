@@ -72,3 +72,42 @@ def compose_review_run(saved_run, output, receipt, public_run_url, submission_wo
     except (OSError, ValueError, KeyError) as exc:
         raise click.ClickException(str(exc)) from exc
     click.echo(f"Prepared a report copy at {output}. The saved run was not changed.")
+
+
+@evaluator_mcp.command("prepare-review-history")
+@click.option("--repo", required=True, help="GitHub repository (owner/name) owning the results.")
+@click.option(
+    "--results-dir",
+    required=True,
+    type=click.Path(exists=True, file_okay=False, path_type=Path),
+)
+@click.option("--output", required=True, type=click.Path(file_okay=False, path_type=Path))
+@click.option("--public-report-root", default="")
+@click.option("--submission-workflow", default="")
+@click.option("--original-workflow", default=".github/workflows/g1-hallway.yml")
+@click.option("--site-prefix", default="g1-hallway-site-")
+def prepare_review_history(
+    repo,
+    results_dir,
+    output,
+    public_report_root,
+    submission_workflow,
+    original_workflow,
+    site_prefix,
+):
+    """Overlay stacked review revisions, attach the AI Agent offer, and assemble history."""
+    from .review_history import prepare_history
+
+    try:
+        ids = prepare_history(
+            results_dir,
+            output,
+            repo=repo,
+            public_report_root=public_report_root,
+            submission_workflow=submission_workflow,
+            original_workflow=original_workflow,
+            site_prefix=site_prefix,
+        )
+    except (OSError, ValueError, KeyError) as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(f"Prepared review-ready history for {len(ids)} run(s) at {output}.")
