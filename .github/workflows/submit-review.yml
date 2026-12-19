@@ -108,7 +108,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           uv run --no-project --python 3.12 --with '.[publisher]' \
-            --with livingproof-reporter==5.0.0 --with livingproof-results==4.7.1 \
+            --with livingproof-reporter==5.10.1 --with livingproof-results==4.7.1 \
             python -m livingproof_evaluator_mcp.review_publication \
             --repo "$GITHUB_REPOSITORY" --receipt "$RUNNER_TEMP" \
             --output "$RUNNER_TEMP/g1-reviewed" \
