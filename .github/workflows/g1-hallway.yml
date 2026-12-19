@@ -8,7 +8,7 @@ permissions:
   actions: read
 
 env:
-  RUNTIME: ghcr.io/living-proof-labs/livingproof:17.0.1@sha256:4c45872a964f720c218b27c7e9a482bc847d634ad19e672f9ebf49d094bbedca
+  RUNTIME: ghcr.io/living-proof-labs/livingproof:17.4.0@sha256:82305dbbb7a2eb51a5951d8500926bf2febef2a3d1edd5f575107b1c1d00a7c6
   REPORT_ROOT: https://docs.livingprooflabs.com/livingproof-evaluator-mcp/reports/g1-hallway
 
 jobs:
