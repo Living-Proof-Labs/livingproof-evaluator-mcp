@@ -40,7 +40,7 @@ jobs:
           if-no-files-found: error
   release-candidate:
     if: github.event_name == 'pull_request' && github.base_ref == 'main'
-    uses: Living-Proof-Labs/release-action/.github/workflows/semantic-release-candidate.yml@b98acde46ce6103d0e0c3fcf73dcc403aaa919d9 # v1.5.20
+    uses: Living-Proof-Labs/release-action/.github/workflows/semantic-release-candidate.yml@d87ab14f07111fe6065bb0d93a06f81836423c49 # v1.5.21
   package-candidate:
     needs: release-candidate
     if: >-
@@ -81,7 +81,7 @@ jobs:
     if: >-
       !cancelled() && needs.package-candidate.result == 'success' &&
       github.event_name == 'pull_request'
-    uses: Living-Proof-Labs/livingproof/.github/workflows/system-test.yml@ae225c5e40cd77faa732b5a75d86e53097b32862 # v17.6.1
+    uses: Living-Proof-Labs/livingproof/.github/workflows/system-test.yml@d736516d20eaeef8437b531e0f1060d1807b1a9f # v17.7.0
     permissions:
       contents: read
       actions: read
@@ -109,7 +109,7 @@ jobs:
     timeout-minutes: 5
     permissions: {}
     steps:
-      - uses: Living-Proof-Labs/release-action/.github/actions/verification-gate@b98acde46ce6103d0e0c3fcf73dcc403aaa919d9 # v1.5.20
+      - uses: Living-Proof-Labs/release-action/.github/actions/verification-gate@d87ab14f07111fe6065bb0d93a06f81836423c49 # v1.5.21
         with:
           needs: ${{ toJSON(needs) }}
           required-jobs: verify, release-candidate, package-candidate
