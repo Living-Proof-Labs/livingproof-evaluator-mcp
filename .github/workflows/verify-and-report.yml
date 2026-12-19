@@ -40,21 +40,21 @@ jobs:
       artifact-id: ${{ steps.results.outputs.artifact-id }}
     steps:
       - name: Set up Living Proof
-        uses: Living-Proof-Labs/livingproof/.github/actions/system-test@bf9ad0374a00eaef7afe59c20bbcd594a9645878 # v17.5.0
+        uses: Living-Proof-Labs/livingproof/.github/actions/system-test@ae225c5e40cd77faa732b5a75d86e53097b32862 # v17.6.1
         with:
           step: setup-shim
           image: ${{ env.RUNTIME }}
 
       - name: Find the mock evaluator
         id: evaluator
-        uses: Living-Proof-Labs/livingproof/.github/actions/system-test@bf9ad0374a00eaef7afe59c20bbcd594a9645878 # v17.5.0
+        uses: Living-Proof-Labs/livingproof/.github/actions/system-test@ae225c5e40cd77faa732b5a75d86e53097b32862 # v17.6.1
         with:
           step: check-image
           image: ${{ env.RUNTIME }}
 
       - name: Stage the mock configuration
         id: trial
-        uses: Living-Proof-Labs/livingproof/.github/actions/system-test@bf9ad0374a00eaef7afe59c20bbcd594a9645878 # v17.5.0
+        uses: Living-Proof-Labs/livingproof/.github/actions/system-test@ae225c5e40cd77faa732b5a75d86e53097b32862 # v17.6.1
         with:
           step: stage-config
 
@@ -70,7 +70,7 @@ jobs:
           sim: mock
 
       - name: Check the mock verdict and evidence
-        uses: Living-Proof-Labs/livingproof/.github/actions/system-test@bf9ad0374a00eaef7afe59c20bbcd594a9645878 # v17.5.0
+        uses: Living-Proof-Labs/livingproof/.github/actions/system-test@ae225c5e40cd77faa732b5a75d86e53097b32862 # v17.6.1
         with:
           step: verify-verdict
           expected: PASS

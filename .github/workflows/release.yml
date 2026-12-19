@@ -19,7 +19,7 @@ jobs:
     if: >-
       !cancelled() && needs.verify.result == 'success' &&
       github.event_name == 'push' && github.ref == 'refs/heads/main'
-    uses: Living-Proof-Labs/livingproof/.github/workflows/system-test.yml@bf9ad0374a00eaef7afe59c20bbcd594a9645878 # v17.5.0
+    uses: Living-Proof-Labs/livingproof/.github/workflows/system-test.yml@ae225c5e40cd77faa732b5a75d86e53097b32862 # v17.6.1
     permissions:
       contents: read
       actions: read
@@ -73,7 +73,7 @@ jobs:
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
       - name: Build tagged wheel, source archive and checksums
         id: package
-        uses: Living-Proof-Labs/pypi-action/.github/actions/package-python@05d96174b42b707b5e91c8b29236ac537de8d587 # v1.3.13
+        uses: Living-Proof-Labs/pypi-action/.github/actions/package-python@723ec09471c7441482bdee2f7c71c99fed4253d0 # v1.3.14
         with:
           smoke-import: livingproof_evaluator_mcp.cli
       - name: Require the exact release version
@@ -142,7 +142,7 @@ jobs:
       group: mcp-pypi-queue-${{ github.sha }}
       cancel-in-progress: false
     steps:
-      - uses: Living-Proof-Labs/pypi-action/.github/actions/dispatch-pypi@05d96174b42b707b5e91c8b29236ac537de8d587 # v1.3.13
+      - uses: Living-Proof-Labs/pypi-action/.github/actions/dispatch-pypi@723ec09471c7441482bdee2f7c71c99fed4253d0 # v1.3.14
         with:
           tag: ${{ needs.release.outputs.git-tag }}
           source-sha: ${{ github.sha }}

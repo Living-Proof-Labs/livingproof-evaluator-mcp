@@ -28,7 +28,7 @@ jobs:
           path: g1-template
           persist-credentials: false
       - name: Set up Living Proof
-        uses: Living-Proof-Labs/livingproof/.github/actions/system-test@bf9ad0374a00eaef7afe59c20bbcd594a9645878 # v17.5.0
+        uses: Living-Proof-Labs/livingproof/.github/actions/system-test@ae225c5e40cd77faa732b5a75d86e53097b32862 # v17.6.1
         with:
           step: setup-shim
           image: ${{ env.RUNTIME }}

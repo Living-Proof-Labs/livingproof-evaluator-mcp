@@ -1,6 +1,6 @@
 {
   "name": "Living Proof MCP evaluator",
-  "image": "ghcr.io/living-proof-labs/livingproof:17.5.0-development@sha256:7de7fd6c28b3f859e5ae93c068c8baf467aa2f12c200372f1316499b37b403fb",
+  "image": "ghcr.io/living-proof-labs/livingproof:17.6.1-development@sha256:11cefa074039e6e3538e37c9deb6b5abaf35a4fe63ad0cd25bc48f671ad65281",
   "remoteUser": "vscode",
   "updateRemoteUserUID": true,
   "containerEnv": {
