@@ -47,7 +47,7 @@ def test_view_welcomes_dot_grok_bot_and_antigravity():
     assert "<h2>Evaluate with an AI agent</h2>" in panel
     assert (
         "copy the review prompt into a Grok Bot, Antigravity, or another MCP&#8209;capable agent"
-        in panel
+        " that can read MCAP files and watch videos." in panel
     )
     assert "Starting a conversation does not submit an evaluation." in panel
     assert "Review prompt for a Grok Bot, Antigravity, or Dot" in panel
