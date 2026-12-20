@@ -9,7 +9,6 @@ permissions:
 
 env:
   RUNTIME: ghcr.io/living-proof-labs/livingproof:17.4.0@sha256:82305dbbb7a2eb51a5951d8500926bf2febef2a3d1edd5f575107b1c1d00a7c6
-  REPORT_ROOT: https://docs.livingprooflabs.com/livingproof-evaluator-mcp/reports/g1-hallway
 
 jobs:
   verify-and-report:
@@ -69,7 +68,6 @@ jobs:
           "$python" tools/installed-view-preview.py \
             --report "$RUNNER_TEMP/g1-source-report" \
             --output "$RUNNER_TEMP/g1-site/$RUN_ID" \
-            --public-report-root "$REPORT_ROOT/$RUN_ID" \
             --submission-workflow "https://github.com/$GITHUB_REPOSITORY/actions/workflows/submit-review.yml" \
             --allow-any-verdict
           cmp "$VERIFIED_RUN" "$RUNNER_TEMP/g1-site/$RUN_ID/runs/$RUN_ID/evaluators/ai-agent/output/source-run.json"
@@ -81,9 +79,9 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 90
-      - name: Link the report
+      - name: Summarize the retained report
         env:
           RUN_ID: ${{ steps.verify.outputs.run_id }}
         run: |
-          printf 'G1 hallway report (after Pages publishes): [%s](%s/%s/)\n' \
-            "$RUN_ID" "$REPORT_ROOT" "$RUN_ID" >> "$GITHUB_STEP_SUMMARY"
+          printf 'G1 hallway report retained for run `%s` (published under reports/g1-hallway/%s/).\n' \
+            "$RUN_ID" "$RUN_ID" >> "$GITHUB_STEP_SUMMARY"

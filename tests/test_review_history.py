@@ -88,13 +88,15 @@ class _FakeStore:
         shutil.copytree(self._payloads[artifact["id"]], target)
 
 
-def test_public_report_root_for_supports_per_run_and_shared_layouts():
+def test_public_report_root_for_supports_per_run_shared_and_relative_empty_root():
     run_id = "01a27775-6e83-7439-85ef-38b866ac833a"
     assert (
         public_report_root_for(PUBLIC_ROOT + "/", run_id, report_layout="per-run")
         == f"{PUBLIC_ROOT}/{run_id}"
     )
     assert public_report_root_for(PUBLIC_ROOT + "/", run_id, report_layout="shared") == PUBLIC_ROOT
+    assert public_report_root_for("", run_id, report_layout="per-run") == ""
+    assert public_report_root_for("", run_id, report_layout="shared") == ""
     with pytest.raises(ValueError, match="Unsupported report layout"):
         public_report_root_for(PUBLIC_ROOT, run_id, report_layout="unknown")
 
@@ -271,6 +273,308 @@ def test_prepare_publication_shared_layout_uses_shared_public_run_url(tmp_path, 
     assert captured["public_report_root"] == PUBLIC_ROOT
     assert captured["submission_workflow"] == SUBMISSION_WORKFLOW
     assert captured["revision"] == "2"
+
+
+def test_review_report_build_defaults_to_relative_offer_and_static_run_page(tmp_path):
+    from livingproof_evaluator_mcp.review_report import build
+
+    results_dir = copy_golden(tmp_path / "results")
+    saved = golden_run(results_dir)
+    run_id = verify_run(saved).id
+    output = tmp_path / "report"
+
+    build(
+        results_dir,
+        output,
+        submission_workflow=SUBMISSION_WORKFLOW,
+        allow_any_verdict=True,
+        assembler=_fake_assembler,
+        verify_view=False,
+    )
+
+    rendered = verify_run(output / "runs" / run_id)
+    offer_doc = json.loads(
+        rendered.path("evaluators/ai-agent/output/offer.json").read_text(encoding="utf-8")
+    )
+    assert offer_doc == {"run_url": f"run/{run_id}/"}
+    run_page = (output / "run" / run_id / "index.html").read_text(encoding="utf-8")
+    assert f"Living Proof run {run_id}" in run_page
+
+
+def test_prepare_history_without_public_root_writes_relative_offer_and_run_page(tmp_path):
+    results_dir = copy_golden(tmp_path / "results")
+    saved = golden_run(results_dir)
+    run_id = verify_run(saved).id
+    output = tmp_path / "history"
+    store = _FakeStore([], {}, {})
+
+    ids = prepare_history(
+        results_dir,
+        output,
+        repo=REPO,
+        submission_workflow=SUBMISSION_WORKFLOW,
+        store=store,
+        assembler=_fake_assembler,
+        verify_view=False,
+    )
+
+    assert ids == [run_id]
+    rendered = verify_run(output / "runs" / run_id)
+    offer_doc = json.loads(
+        rendered.path("evaluators/ai-agent/output/offer.json").read_text(encoding="utf-8")
+    )
+    assert offer_doc == {"run_url": f"run/{run_id}/"}
+    assert (output / "run" / run_id / "index.html").is_file()
+
+
+def test_prepare_publication_stacks_r2_and_r3_without_public_root(tmp_path, monkeypatch):
+    from livingproof_evaluator_mcp import review_report
+
+    monkeypatch.setattr(review_report, "_default_assembler", _fake_assembler)
+    monkeypatch.setattr(
+        review_report, "_verify_installed_view", lambda _output: {"version": "test"}
+    )
+    results_dir = copy_golden(tmp_path / "results")
+    saved = golden_run(results_dir)
+    run_id = verify_run(saved).id
+
+    receipt1 = tmp_path / "receipt1"
+    _make_receipt(receipt1, saved, "req-rel-1", "PASS", "First relative-path review.")
+    artifacts_r1 = [
+        {
+            "id": 11,
+            "name": f"livingproof-results-{run_id}-r1",
+            "workflow_run": {"id": 10},
+            "expired": False,
+        },
+    ]
+    store1 = _FakeStore(artifacts_r1, {11: results_dir}, {10: ORIGINAL})
+    out_r2 = tmp_path / "out-r2"
+    snap2 = review_publication.prepare(store1, receipt1, out_r2)
+    assert snap2 == f"{run_id}-r2"
+    r2_rendered = verify_run(out_r2 / "site" / run_id / "runs" / run_id)
+    assert r2_rendered.manifest["revision"] == 2
+    assert json.loads(
+        r2_rendered.path("evaluators/ai-agent/output/offer.json").read_text(encoding="utf-8")
+    ) == {"run_url": f"run/{run_id}/"}
+    assert (out_r2 / "site" / run_id / "run" / run_id / "index.html").is_file()
+
+    # Stack a second review on top of r2 -> r3, still with no public root.
+    receipt2 = tmp_path / "receipt2"
+    _make_receipt(receipt2, saved, "req-rel-2", "ADVISORY", "Second stacked relative review.")
+    artifacts_r2 = artifacts_r1 + [
+        {
+            "id": 21,
+            "name": f"livingproof-results-{run_id}-r2",
+            "workflow_run": {"id": 20},
+            "expired": False,
+        },
+        {
+            "id": 22,
+            "name": f"{SITE}{run_id}-r2",
+            "workflow_run": {"id": 20},
+            "expired": False,
+        },
+    ]
+    store2 = _FakeStore(
+        artifacts_r2,
+        {11: results_dir, 21: out_r2 / "results", 22: out_r2 / "site"},
+        {10: ORIGINAL, 20: RECEIVER},
+    )
+    out_r3 = tmp_path / "out-r3"
+    snap3 = review_publication.prepare(store2, receipt2, out_r3)
+    assert snap3 == f"{run_id}-r3"
+    r3_rendered = verify_run(out_r3 / "site" / run_id / "runs" / run_id)
+    assert r3_rendered.manifest["revision"] == 3
+    assert json.loads(
+        r3_rendered.path("evaluators/ai-agent/output/offer.json").read_text(encoding="utf-8")
+    ) == {"run_url": f"run/{run_id}/"}
+    r3_page = (out_r3 / "site" / run_id / "run" / run_id / "index.html").read_text(encoding="utf-8")
+    assert "First relative-path review." in r3_page
+    assert "Second stacked relative review." in r3_page
+
+
+def test_store_trusted_accepts_push_on_default_branch_for_r1_and_restricts_receiver(monkeypatch):
+    runs = {
+        1: {
+            "path": ORIGINAL,
+            "event": "push",
+            "head_branch": "trunk",
+            "head_repository": {"full_name": REPO},
+            "repository": {"default_branch": "trunk"},
+            "conclusion": "success",
+        },
+        2: {
+            "path": ORIGINAL,
+            "event": "workflow_dispatch",
+            "head_branch": "trunk",
+            "head_repository": {"full_name": REPO},
+            "repository": {"default_branch": "trunk"},
+            "conclusion": "success",
+        },
+        3: {
+            "path": ORIGINAL,
+            "event": "pull_request",
+            "head_branch": "trunk",
+            "head_repository": {"full_name": REPO},
+            "repository": {"default_branch": "trunk"},
+            "conclusion": "success",
+        },
+        4: {
+            "path": ORIGINAL,
+            "event": "push",
+            "head_branch": "feature",
+            "head_repository": {"full_name": REPO},
+            "repository": {"default_branch": "trunk"},
+            "conclusion": "success",
+        },
+        5: {
+            "path": ORIGINAL,
+            "event": "push",
+            "head_branch": "trunk",
+            "head_repository": {"full_name": "Fork/robot-reports"},
+            "repository": {"default_branch": "trunk"},
+            "conclusion": "success",
+        },
+        6: {
+            "path": ORIGINAL,
+            "event": "push",
+            "head_branch": "trunk",
+            "head_repository": {"full_name": REPO},
+            "repository": {"default_branch": "trunk"},
+            "conclusion": "failure",
+        },
+        7: {
+            "path": RECEIVER,
+            "event": "push",
+            "head_branch": "trunk",
+            "head_repository": {"full_name": REPO},
+            "repository": {"default_branch": "trunk"},
+            "conclusion": "success",
+        },
+        8: {
+            "path": RECEIVER,
+            "event": "workflow_dispatch",
+            "head_branch": "trunk",
+            "head_repository": {"full_name": REPO},
+            "conclusion": "success",
+        },
+    }
+
+    def fake_gh(*args):
+        endpoint = args[1]
+        if endpoint == f"repos/{REPO}":
+            return json.dumps({"default_branch": "trunk"})
+        run_id = int(endpoint.rsplit("/", 1)[1])
+        return json.dumps(runs[run_id])
+
+    monkeypatch.setattr(review_publication, "gh", fake_gh)
+    store = review_publication.Store(REPO)
+
+    assert store.trusted(1, ORIGINAL) is True
+    assert store.trusted(2, ORIGINAL) is True
+    assert store.trusted(3, ORIGINAL) is False
+    assert store.trusted(4, ORIGINAL) is False
+    assert store.trusted(5, ORIGINAL) is False
+    assert store.trusted(6, ORIGINAL) is False
+    assert store.trusted(7, RECEIVER) is False
+    assert store.trusted(8, RECEIVER) is True
+
+
+def test_prepare_composes_r2_from_push_produced_r1_on_default_branch(tmp_path, monkeypatch):
+    from livingproof_evaluator_mcp import review_report
+
+    monkeypatch.setattr(review_report, "_default_assembler", _fake_assembler)
+    monkeypatch.setattr(
+        review_report, "_verify_installed_view", lambda _output: {"version": "test"}
+    )
+    results_dir = copy_golden(tmp_path / "results")
+    saved = golden_run(results_dir)
+    run_id = verify_run(saved).id
+    receipt = tmp_path / "receipt"
+    _make_receipt(receipt, saved, "req-push-1", "PASS", "Review of push-produced r1.")
+
+    def fake_gh(*args):
+        endpoint = args[1]
+        if endpoint == f"repos/{REPO}/actions/runs/10":
+            return json.dumps(
+                {
+                    "path": ORIGINAL,
+                    "event": "push",
+                    "head_branch": "trunk",
+                    "head_repository": {"full_name": REPO},
+                    "repository": {"default_branch": "trunk"},
+                    "conclusion": "success",
+                }
+            )
+        if endpoint.startswith(f"repos/{REPO}/actions/artifacts"):
+            return json.dumps(
+                [
+                    {
+                        "artifacts": [
+                            {
+                                "id": 11,
+                                "name": f"livingproof-results-{run_id}-r1",
+                                "workflow_run": {"id": 10},
+                                "expired": False,
+                            }
+                        ]
+                    }
+                ]
+            )
+        raise AssertionError(f"Unexpected gh call: {args}")
+
+    monkeypatch.setattr(review_publication, "gh", fake_gh)
+    store = review_publication.Store(REPO)
+    monkeypatch.setattr(
+        store,
+        "fetch",
+        lambda artifact, target: shutil.copytree(results_dir, target),
+    )
+
+    out = tmp_path / "out-push"
+    assert review_publication.prepare(store, receipt, out) == f"{run_id}-r2"
+    r2 = verify_run(out / "site" / run_id / "runs" / run_id)
+    assert r2.manifest["revision"] == 2
+    assert json.loads(
+        r2.path("evaluators/ai-agent/output/offer.json").read_text(encoding="utf-8")
+    ) == {"run_url": f"run/{run_id}/"}
+
+
+def test_review_publication_cli_allows_omitting_public_root(tmp_path, monkeypatch):
+    github_output = tmp_path / "gh-output"
+    github_output.write_text("", encoding="utf-8")
+    monkeypatch.setenv("GITHUB_OUTPUT", str(github_output))
+    captured: dict[str, object] = {}
+
+    def fake_prepare(store, receipt, output, public_root, **kwargs):
+        captured["repo"] = store.repo
+        captured["public_root"] = public_root
+        captured["kwargs"] = kwargs
+        return "run-123-r2"
+
+    monkeypatch.setattr(review_publication, "prepare", fake_prepare)
+    monkeypatch.setattr(
+        "sys.argv",
+        [
+            "review_publication",
+            "--repo",
+            REPO,
+            "--receipt",
+            str(tmp_path / "receipt"),
+            "--output",
+            str(tmp_path / "out"),
+        ],
+    )
+    review_publication.main()
+    assert captured["repo"] == REPO
+    assert captured["public_root"] == ""
+    assert captured["kwargs"] == {
+        "original_workflow": ORIGINAL,
+        "site_prefix": SITE,
+        "report_layout": "per-run",
+    }
+    assert github_output.read_text(encoding="utf-8") == "snapshot=run-123-r2\n"
 
 
 def test_prepare_review_history_cli_reports_errors_cleanly(tmp_path):

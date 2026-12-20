@@ -12,7 +12,11 @@ on:
         type: string
         default: ''
       public-report-root:
-        description: Public HTTPS location of this system-test report, when published
+        description: Optional public HTTPS location of this system-test report
+        type: string
+        default: ''
+      submission-workflow:
+        description: Optional GitHub HTTPS URL for the report owner's submit-review.yml
         type: string
         default: ''
     outputs:
@@ -71,6 +75,7 @@ jobs:
         shell: bash
         env:
           REPORT_ROOT: ${{ inputs.public-report-root }}
+          SUBMISSION_WORKFLOW: ${{ inputs.submission-workflow }}
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -87,8 +92,8 @@ jobs:
           # Reporter 5 reads Results 4 and discovers views from installed evaluator packages.
           uv pip install --python "$preview_python" 'livingproof-reporter==5.10.1' \
             "livingproof-results==$results_version" "${wheels[0]}"
-          workflow=
-          if [[ -n "$REPORT_ROOT" ]]; then
+          workflow="$SUBMISSION_WORKFLOW"
+          if [[ -z "$workflow" && -n "$REPORT_ROOT" ]]; then
             workflow="https://github.com/$GITHUB_REPOSITORY/actions/workflows/submit-review.yml"
           fi
           "$preview_python" tools/installed-view-preview.py \

@@ -139,7 +139,7 @@ def prepare_history(
                     )
                 shutil.copytree(reviewed, target)
             else:
-                run_url = f"{root}/run/{run_id}/" if root else None
+                run_url = f"{root}/run/{run_id}/" if root else f"run/{run_id}/"
                 compose(
                     baseline_dir,
                     target,
@@ -153,10 +153,9 @@ def prepare_history(
 
     if verify_view:
         _verify_installed_view(output)
-    if root:
-        for run_id in ids:
-            shown = json.loads((output / "runs" / run_id / "run.json").read_bytes())
-            write_run_page(output, run_id, shown["verdict"], shown.get("automated_verdict"))
+    for run_id in ids:
+        shown = json.loads((output / "runs" / run_id / "run.json").read_bytes())
+        write_run_page(output, run_id, shown["verdict"], shown.get("automated_verdict"))
     return ids
 
 

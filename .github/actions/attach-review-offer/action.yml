@@ -15,7 +15,9 @@ inputs:
     description: New output directory outside report for the review-ready copy.
     required: true
   public-report-root:
-    description: Optional public HTTPS report root URL for static run links.
+    description: >-
+      Optional public HTTPS report root URL for absolute run links. When
+      omitted, relative run/<run_id>/ links are written by default.
     required: false
     default: ""
   submission-workflow:

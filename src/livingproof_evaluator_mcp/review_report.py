@@ -188,57 +188,13 @@ def write_run_page(
     )
 
 
-def build(
-    source: Path,
-    output: Path,
-    *,
-    public_report_root: str = "",
-    submission_workflow: str = "",
-    allow_any_verdict: bool = False,
-    receipts=(),
-    revision: int | None = None,
-    previous_run: Path | None = None,
-    results_output: Path | None = None,
-) -> None:
+def _default_assembler(results_dir: Path, output: Path) -> None:
     from livingproof_reporter.assemble import assemble
 
-    (run_id,) = run_ids(source)
-    saved = source / "runs" / run_id
-    original = verify_run(saved)
-    manifest = (saved / "run.json").read_bytes()
-    if not allow_any_verdict and original.manifest["verdict"] != "PASS":
-        raise ValueError("Expected the saved PASS case from the system test.")
-    if output.exists() or output.resolve().is_relative_to(source.resolve()):
-        raise ValueError("Use a new output directory outside the input report.")
-    with TemporaryDirectory() as directory:
-        stage = results_output or Path(directory)
-        run_url = f"{public_report_root.rstrip('/')}/run/{run_id}/" if public_report_root else None
-        compose(
-            saved,
-            stage / "runs" / run_id,
-            receipts,
-            revision=revision,
-            previous_run=previous_run,
-            public_run_url=run_url,
-            submission_workflow=submission_workflow or None,
-        )
-        rebuild_index(stage)
-        assemble(stage, output)
-    rendered = verify_run(output / "runs" / run_id)
-    if public_report_root:
-        write_run_page(
-            output,
-            run_id,
-            rendered.manifest["verdict"],
-            rendered.manifest.get("automated_verdict"),
-        )
-    if not keeps_original_evidence(original, rendered):
-        raise ValueError("The preview changed the original automated verdict or evidence.")
-    for artifact in original.artifacts:
-        if original.path(artifact).read_bytes() != rendered.path(artifact).read_bytes():
-            raise ValueError("The preview changed an original evidence file.")
-    if (saved / "run.json").read_bytes() != manifest:
-        raise ValueError("The preview changed the source run.")
+    assemble(results_dir, output)
+
+
+def _verify_installed_view(output: Path) -> dict:
     views = json.loads((output / "evaluators" / "views.json").read_text(encoding="utf-8"))
     installed = views["views"][OFFER]
     package = "livingproof-evaluator-mcp"
@@ -252,7 +208,71 @@ def build(
         asset = output / "evaluators" / OFFER / "view" / relative
         if sha256(asset.read_bytes()).hexdigest() != digest:
             raise ValueError(f"Reporter view asset has the wrong digest: {relative}")
-    print(f"Reporter assembled {package} {installed['version']} for saved run {run_id}.")
+    return installed
+
+
+def build(
+    source: Path,
+    output: Path,
+    *,
+    public_report_root: str = "",
+    submission_workflow: str = "",
+    allow_any_verdict: bool = False,
+    receipts=(),
+    revision: int | None = None,
+    previous_run: Path | None = None,
+    results_output: Path | None = None,
+    assembler=None,
+    verify_view: bool = True,
+) -> None:
+    render = assembler or _default_assembler
+
+    (run_id,) = run_ids(source)
+    saved = source / "runs" / run_id
+    original = verify_run(saved)
+    manifest = (saved / "run.json").read_bytes()
+    if not allow_any_verdict and original.manifest["verdict"] != "PASS":
+        raise ValueError("Expected the saved PASS case from the system test.")
+    if output.exists() or output.resolve().is_relative_to(source.resolve()):
+        raise ValueError("Use a new output directory outside the input report.")
+    with TemporaryDirectory() as directory:
+        stage = results_output or Path(directory)
+        run_url = (
+            f"{public_report_root.rstrip('/')}/run/{run_id}/"
+            if public_report_root
+            else f"run/{run_id}/"
+        )
+        compose(
+            saved,
+            stage / "runs" / run_id,
+            receipts,
+            revision=revision,
+            previous_run=previous_run,
+            public_run_url=run_url,
+            submission_workflow=submission_workflow or None,
+        )
+        rebuild_index(stage)
+        render(stage, output)
+    rendered = verify_run(output / "runs" / run_id)
+    write_run_page(
+        output,
+        run_id,
+        rendered.manifest["verdict"],
+        rendered.manifest.get("automated_verdict"),
+    )
+    if not keeps_original_evidence(original, rendered):
+        raise ValueError("The preview changed the original automated verdict or evidence.")
+    for artifact in original.artifacts:
+        if original.path(artifact).read_bytes() != rendered.path(artifact).read_bytes():
+            raise ValueError("The preview changed an original evidence file.")
+    if (saved / "run.json").read_bytes() != manifest:
+        raise ValueError("The preview changed the source run.")
+    if verify_view:
+        installed = _verify_installed_view(output)
+        print(
+            f"Reporter assembled livingproof-evaluator-mcp {installed['version']} "
+            f"for saved run {run_id}."
+        )
 
 
 def main() -> None:
