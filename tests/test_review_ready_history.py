@@ -96,6 +96,16 @@ class _FakeStore:
 OFFER_TAIL = Path("evaluators") / OFFER / "output" / "offer.json"
 
 
+def _fake_assembler(staged: Path, output: Path) -> None:
+    """Stand in for Reporter, which the default verify environment does not install."""
+    output.mkdir(parents=True)
+    shutil.copytree(staged / "runs", output / "runs")
+    (output / "index.html").write_text("<html>viewer</html>", encoding="utf-8")
+    (output / "index.json").write_text(
+        (staged / "index.json").read_text(encoding="utf-8"), encoding="utf-8"
+    )
+
+
 def _multi_run_results(root: Path, extra: int) -> tuple[Path, list[str]]:
     """Golden run plus ``extra`` further saved runs, as a loaded history would hold."""
     results = copy_golden(root)
@@ -136,6 +146,8 @@ def _prepare(output: Path, loader, **kwargs):
         "repo": REPO,
         "submission_workflow": SUBMISSION_WORKFLOW,
         "store": _FakeStore([], {}, {}),
+        "assembler": _fake_assembler,
+        "verify_view": False,
         **kwargs,
     }
     return prepare_review_ready_history(output, loader=loader, **options)
@@ -374,6 +386,12 @@ _MISSING = (
     "def _missing(*a, **k):\n    raise FileNotFoundError('none')\n"
     "rh._load_default_branch_history = _missing\n"
     "rh.Store = lambda repo: type('S', (), {'artifacts': lambda self, name=None: iter(())})()\n"
+    "import shutil\n"
+    "def _fake_assembler(staged, output):\n"
+    "    output.mkdir(parents=True)\n"
+    "    shutil.copytree(staged / 'runs', output / 'runs')\n"
+    "rh._default_assembler = _fake_assembler\n"
+    "rh._verify_installed_view = lambda output: None\n"
 )
 
 
@@ -449,6 +467,8 @@ def test_umbrella_cli_prepare_review_ready_history_uses_loaded_history(tmp_path,
     history, ids = _multi_run_results(tmp_path / "history-results", 2)
     monkeypatch.setattr(review_history, "_load_default_branch_history", _Loader(history))
     monkeypatch.setattr(review_history, "Store", lambda repo: _FakeStore([], {}, {}))
+    monkeypatch.setattr(review_history, "_default_assembler", _fake_assembler)
+    monkeypatch.setattr(review_history, "_verify_installed_view", lambda output: None)
     output = tmp_path / "ready"
     result = CliRunner().invoke(
         evaluator_mcp,
