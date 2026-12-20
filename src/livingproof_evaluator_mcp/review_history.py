@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import shutil
+import sys
 from collections.abc import Callable, Sequence
 from hashlib import sha256
 from importlib.metadata import version
@@ -181,5 +182,215 @@ def main() -> None:
     print(f"Prepared review-ready history for {len(ids)} run(s) at {args.output}.")
 
 
+# Review-ready history for consumer workflows: load the default-branch Results
+# history, fall back to this run's Results only when the caller allows it, overlay
+# accepted review revisions, attach relative AI Agent offers, and verify them.
+
+HISTORY_WORKFLOW = "verify-and-report.yml"
+RESULTS_PREFIX = "livingproof-results-"
+DEFAULT_HISTORY_LIMIT = 20
+MAX_HISTORY_LIMIT = 20
+DEFAULT_BRANCH_HISTORY = "default-branch-history"
+FALLBACK_RESULTS = "fallback-results"
+
+HistoryLoader = Callable[..., object]
+
+
+class ReviewHistoryError(ValueError):
+    """A review-ready history could not be prepared or failed its offer check."""
+
+
+def _load_default_branch_history(
+    repo: str,
+    output: Path,
+    *,
+    workflow: str,
+    prefix: str,
+    limit: int,
+) -> None:
+    import os
+
+    from livingproof_results_github_actions import adapter
+
+    owner, name = adapter.parse_owner_repo(repo)
+    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
+    adapter.load_workflow_artifact(
+        owner,
+        name,
+        workflow,
+        output,
+        token,
+        name_prefix=prefix,
+        limit=limit,
+    )
+
+
+def _saved_runs(results_dir: Path) -> list[str]:
+    if not (results_dir / "index.json").is_file() or not (results_dir / "runs").is_dir():
+        return []
+    return list(run_ids(results_dir))
+
+
+def select_history_results(
+    repo: str,
+    work: Path,
+    *,
+    fallback_results: Path | None = None,
+    history_workflow: str = HISTORY_WORKFLOW,
+    results_prefix: str = RESULTS_PREFIX,
+    limit: int = DEFAULT_HISTORY_LIMIT,
+    loader: HistoryLoader | None = None,
+) -> tuple[Path, str]:
+    """Load the default-branch Results history, or use the allowed fallback.
+
+    Returns the Results directory to publish and its source
+    (``default-branch-history`` or ``fallback-results``). Only a missing history
+    (no saved default-branch runs of the workflow, or no such workflow yet) allows
+    the fallback; any other load failure is raised.
+    """
+    if not 1 <= limit <= MAX_HISTORY_LIMIT:
+        raise ReviewHistoryError(f"History limit must be between 1 and {MAX_HISTORY_LIMIT}.")
+    load = loader or _load_default_branch_history
+    loaded = work / "history-results"
+    missing: Exception | None = None
+    try:
+        load(repo, loaded, workflow=history_workflow, prefix=results_prefix, limit=limit)
+    except FileNotFoundError as exc:
+        missing = exc
+    if missing is None and _saved_runs(loaded):
+        return loaded, DEFAULT_BRANCH_HISTORY
+    if fallback_results is not None and _saved_runs(fallback_results):
+        return fallback_results, FALLBACK_RESULTS
+    error = ReviewHistoryError(
+        "No default-branch report history could be loaded and no fallback Results were used."
+    )
+    raise error from missing
+
+
+def relative_offer_problems(output: Path, ids: Sequence[str]) -> list[str]:
+    """Describe every run whose AI Agent offer is missing or not a relative link."""
+    problems = []
+    for run_id in ids:
+        offer = output / "runs" / run_id / "evaluators" / OFFER / "output" / "offer.json"
+        if not offer.is_file():
+            problems.append(f"{run_id}: missing AI Agent offer")
+            continue
+        url = json.loads(offer.read_text(encoding="utf-8")).get("run_url", "")
+        if url != f"run/{run_id}/":
+            problems.append(f"{run_id}: run_url {url!r} is not the relative run link")
+        if not (output / "run" / run_id / "index.html").is_file():
+            problems.append(f"{run_id}: missing run/{run_id}/index.html entry page")
+    for offer in sorted(output.rglob("offer.json")):
+        url = json.loads(offer.read_text(encoding="utf-8")).get("run_url", "")
+        if "://" in url or url.startswith("/"):
+            problems.append(f"{offer.relative_to(output)}: non-relative run_url {url!r}")
+    return problems
+
+
+def prepare_review_ready_history(
+    output: Path,
+    *,
+    repo: str,
+    fallback_results: Path | None = None,
+    history_workflow: str = HISTORY_WORKFLOW,
+    results_prefix: str = RESULTS_PREFIX,
+    limit: int = DEFAULT_HISTORY_LIMIT,
+    public_report_root: str = "",
+    submission_workflow: str = "",
+    original_workflow: str = ORIGINAL,
+    site_prefix: str = SITE,
+    loader: HistoryLoader | None = None,
+    store: Store | None = None,
+    artifacts: Sequence[dict] | None = None,
+    assembler: Assembler | None = None,
+    verify_view: bool = True,
+) -> tuple[list[str], str]:
+    """Prepare the review-ready history a consumer workflow publishes.
+
+    Loads the default-branch Results history of ``history_workflow`` (up to
+    ``limit`` runs), falling back to ``fallback_results`` only when that history
+    does not exist yet and the caller supplied it. Overlays accepted review
+    revisions, attaches the AI Agent offer to every run, and, without
+    ``public_report_root``, fails unless every offer is a relative ``run/<id>/``
+    link with its static run page.
+    """
+    if output.exists():
+        raise ReviewHistoryError("Use a new output directory for the review-ready history.")
+    with TemporaryDirectory() as directory:
+        results_dir, source = select_history_results(
+            repo,
+            Path(directory),
+            fallback_results=fallback_results,
+            history_workflow=history_workflow,
+            results_prefix=results_prefix,
+            limit=limit,
+            loader=loader,
+        )
+        ids = prepare_history(
+            results_dir,
+            output,
+            repo=repo,
+            public_report_root=public_report_root,
+            submission_workflow=submission_workflow,
+            original_workflow=original_workflow,
+            site_prefix=site_prefix,
+            store=store,
+            artifacts=artifacts,
+            assembler=assembler,
+            verify_view=verify_view,
+        )
+    if not public_report_root:
+        problems = relative_offer_problems(output, ids)
+        if problems:
+            raise ReviewHistoryError(
+                "The review-ready history has offers that are not relative: " + "; ".join(problems)
+            )
+    return ids, source
+
+
+def prepare_ready_main(argv: Sequence[str] | None = None) -> None:
+    import os
+
+    parser = argparse.ArgumentParser(
+        prog="python -m livingproof_evaluator_mcp.review_history prepare-ready",
+        description=prepare_review_ready_history.__doc__,
+    )
+    parser.add_argument("--repo", required=True)
+    parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--fallback-results", default="")
+    parser.add_argument("--history-workflow", default=HISTORY_WORKFLOW)
+    parser.add_argument("--results-prefix", default=RESULTS_PREFIX)
+    parser.add_argument("--limit", type=int, default=DEFAULT_HISTORY_LIMIT)
+    parser.add_argument("--public-report-root", default="")
+    parser.add_argument("--submission-workflow", default="")
+    parser.add_argument("--original-workflow", default=ORIGINAL)
+    parser.add_argument("--site-prefix", default=SITE)
+    args = parser.parse_args(argv)
+    fallback = Path(args.fallback_results) if args.fallback_results.strip() else None
+    try:
+        ids, source = prepare_review_ready_history(
+            args.output,
+            repo=args.repo,
+            fallback_results=fallback,
+            history_workflow=args.history_workflow,
+            results_prefix=args.results_prefix,
+            limit=args.limit,
+            public_report_root=args.public_report_root,
+            submission_workflow=args.submission_workflow,
+            original_workflow=args.original_workflow,
+            site_prefix=args.site_prefix,
+        )
+    except (OSError, ValueError, KeyError, RuntimeError) as exc:
+        print(f"::error::Could not prepare the review-ready history: {exc}", file=sys.stderr)
+        raise SystemExit(1) from exc
+    if github_output := os.environ.get("GITHUB_OUTPUT"):
+        with Path(github_output).open("a", encoding="utf-8") as handle:
+            handle.write(f"runs={len(ids)}\nsource={source}\n")
+    print(f"Prepared review-ready history for {len(ids)} run(s) from {source} at {args.output}.")
+
+
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:2] == ["prepare-ready"]:
+        prepare_ready_main(sys.argv[2:])
+    else:
+        main()

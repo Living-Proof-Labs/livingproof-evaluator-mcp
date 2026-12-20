@@ -36,6 +36,17 @@ keeps up to 20 recent successful workflow runs whose report artifacts are still
 retained (requested retention: 90 days). Each run gets a separate URL. A workflow
 success does not imply that the recorded robot verdict is PASS.
 
+## Prepare a review-ready report history in GitHub Actions
+
+The `prepare-review-history` composite Action
+(`.github/actions/prepare-review-history`) builds the multi-run report history
+that a consumer workflow publishes for human review. It loads the
+default-branch Results history, overlays accepted review revisions, and
+attaches the AI Agent offer to every run with relative `run/<run id>/` links.
+It works for one run or many, up to 20. Consumer workflows call it with one
+`uses:` step. See
+[human review submissions](docs/human-review-submission.md#prepare-the-review-ready-history-in-a-consumer-workflow).
+
 ## Develop the evaluator
 
 Open the shared devcontainer, then run `task verify` and `task package`. From its project environment, run `.venv/bin/livingproof evaluator-mcp --help` or `.venv/bin/livingproof evaluator-mcp status`. These commands do not contact a provider.

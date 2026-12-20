@@ -111,3 +111,54 @@ def prepare_review_history(
     except (OSError, ValueError, KeyError) as exc:
         raise click.ClickException(str(exc)) from exc
     click.echo(f"Prepared review-ready history for {len(ids)} run(s) at {output}.")
+
+
+@evaluator_mcp.command("prepare-review-ready-history")
+@click.option("--repo", required=True, help="GitHub repository (owner/name) owning the results.")
+@click.option("--output", required=True, type=click.Path(file_okay=False, path_type=Path))
+@click.option(
+    "--fallback-results",
+    default="",
+    help=(
+        "This run's saved Results, used only when no default-branch history exists yet "
+        "(for example a pull request in a new repository). Omit to fail instead."
+    ),
+)
+@click.option("--history-workflow", default="verify-and-report.yml")
+@click.option("--results-prefix", default="livingproof-results-")
+@click.option("--limit", default=20, type=click.IntRange(1, 20), show_default=True)
+@click.option("--public-report-root", default="")
+@click.option("--submission-workflow", default="")
+@click.option("--original-workflow", default=".github/workflows/verify-and-report.yml")
+@click.option("--site-prefix", default="livingproof-report-site-")
+def prepare_review_ready_history_command(
+    repo,
+    output,
+    fallback_results,
+    history_workflow,
+    results_prefix,
+    limit,
+    public_report_root,
+    submission_workflow,
+    original_workflow,
+    site_prefix,
+):
+    """Load the default-branch history, overlay reviews, and attach relative offers."""
+    from .review_history import prepare_review_ready_history
+
+    try:
+        ids, source = prepare_review_ready_history(
+            output,
+            repo=repo,
+            fallback_results=Path(fallback_results) if fallback_results.strip() else None,
+            history_workflow=history_workflow,
+            results_prefix=results_prefix,
+            limit=limit,
+            public_report_root=public_report_root,
+            submission_workflow=submission_workflow,
+            original_workflow=original_workflow,
+            site_prefix=site_prefix,
+        )
+    except (OSError, ValueError, KeyError, RuntimeError) as exc:
+        raise click.ClickException(str(exc)) from exc
+    click.echo(f"Prepared review-ready history for {len(ids)} run(s) from {source} at {output}.")

@@ -1,0 +1,172 @@
+# SPDX-License-Identifier: Apache-2.0
+# Thin composite Action that prepares the review-ready multi-run report history a
+# consumer workflow publishes: it loads the default-branch Results history, falls
+# back to this run's Results only when fallback-results is given, overlays
+# accepted review revisions, attaches relative AI Agent offers to every run, and
+# checks them. All logic lives in the tested livingproof-evaluator-mcp package
+# (python -m livingproof_evaluator_mcp.review_history prepare-ready).
+name: Prepare review-ready history
+description: >-
+  Load the default-branch report history (up to 20 runs), overlay accepted
+  human review revisions, attach the AI Agent offer to every run with relative
+  run/<run_id>/ links, and write the review-ready history for publishing.
+inputs:
+  output:
+    description: New output directory for the review-ready history.
+    required: true
+  fallback-results:
+    description: >-
+      Optional saved Results directory of this run, used only when no
+      default-branch history exists yet (for example a pull request in a new
+      repository). When omitted, a missing history fails the step.
+    required: false
+    default: ""
+  repo:
+    description: GitHub repository (owner/name) owning the saved Results.
+    required: false
+    default: ${{ github.repository }}
+  history-workflow:
+    description: Workflow filename whose livingproof-results-* saves form the history.
+    required: false
+    default: "verify-and-report.yml"
+  results-prefix:
+    description: Artifact name prefix of the saved Results in the history.
+    required: false
+    default: "livingproof-results-"
+  limit:
+    description: Maximum number of recent distinct runs in the history (1-20).
+    required: false
+    default: "20"
+  public-report-root:
+    description: >-
+      Optional public HTTPS report root URL for absolute run links. When
+      omitted, relative run/<run_id>/ links are written and checked.
+    required: false
+    default: ""
+  submission-workflow:
+    description: >-
+      Optional GitHub HTTPS URL for the report owner's submit-review.yml.
+      Defaults to that repository's submit-review.yml workflow.
+    required: false
+    default: ""
+  original-workflow:
+    description: Workflow file path that produced revision 1 Results on the default branch.
+    required: false
+    default: ".github/workflows/verify-and-report.yml"
+  site-prefix:
+    description: Artifact name prefix for retained reviewed report sites.
+    required: false
+    default: "livingproof-report-site-"
+  image:
+    description: >-
+      Optional Living Proof container image (with livingproof-evaluator-mcp
+      installed). When set, runs inside the image with no package overrides.
+    required: false
+    default: ""
+  github-token:
+    description: GitHub token with actions:read for loading saved Results and revisions.
+    required: false
+    default: ${{ github.token }}
+  artifact-name:
+    description: Optional artifact name to upload the review-ready history.
+    required: false
+    default: ""
+outputs:
+  runs:
+    description: Number of runs in the review-ready history.
+    value: ${{ steps.package.outputs.runs || steps.image.outputs.runs }}
+  source:
+    description: "'default-branch-history', or 'fallback-results' when the fallback was used."
+    value: ${{ steps.package.outputs.source || steps.image.outputs.source }}
+runs:
+  using: composite
+  steps:
+    - if: inputs.image == ''
+      uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+    - name: Prepare review-ready history using released container image
+      id: image
+      if: inputs.image != ''
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        GH_TOKEN: ${{ inputs.github-token }}
+        OUTPUT_DIR: ${{ inputs.output }}
+        FALLBACK_RESULTS: ${{ inputs.fallback-results }}
+        REPO: ${{ inputs.repo }}
+        HISTORY_WORKFLOW: ${{ inputs.history-workflow }}
+        RESULTS_PREFIX: ${{ inputs.results-prefix }}
+        LIMIT: ${{ inputs.limit }}
+        PUBLIC_REPORT_ROOT: ${{ inputs.public-report-root }}
+        SUBMISSION_WORKFLOW: ${{ inputs.submission-workflow }}
+        ORIGINAL_WORKFLOW: ${{ inputs.original-workflow }}
+        SITE_PREFIX: ${{ inputs.site-prefix }}
+      run: |
+        set -euo pipefail
+        mkdir -p "$(dirname "$OUTPUT_DIR")"
+        OUTPUT_PARENT="$(cd "$(dirname "$OUTPUT_DIR")" && pwd)"
+        OUTPUT_DIR="$OUTPUT_PARENT/$(basename "$OUTPUT_DIR")"
+        if [[ -n "$FALLBACK_RESULTS" && -d "$FALLBACK_RESULTS" ]]; then
+          FALLBACK_RESULTS="$(cd "$FALLBACK_RESULTS" && pwd)"
+        fi
+        MOUNTS=(-v "$OUTPUT_PARENT:$OUTPUT_PARENT")
+        if [[ -n "$FALLBACK_RESULTS" && -d "$FALLBACK_RESULTS" ]]; then
+          FALLBACK_PARENT="$(cd "$(dirname "$FALLBACK_RESULTS")" && pwd)"
+          if [[ "$FALLBACK_PARENT" != "$OUTPUT_PARENT" ]]; then
+            MOUNTS+=(-v "$FALLBACK_PARENT:$FALLBACK_PARENT:ro")
+          fi
+        fi
+        COMMAND_PARENT="$(cd "$(dirname "$GITHUB_OUTPUT")" && pwd)"
+        MOUNTS+=(-v "$COMMAND_PARENT:$COMMAND_PARENT")
+        GH_BIN="$(command -v gh)"
+        docker run --rm --user "$(id -u):$(id -g)" --entrypoint "" \
+          -e HOME=/tmp -e GH_TOKEN -e GITHUB_OUTPUT \
+          "${MOUNTS[@]}" -v "$GH_BIN:/usr/local/bin/gh:ro" "$IMAGE" \
+          python -m livingproof_evaluator_mcp.review_history prepare-ready \
+          --repo "$REPO" \
+          --output "$OUTPUT_DIR" \
+          --fallback-results "$FALLBACK_RESULTS" \
+          --history-workflow "$HISTORY_WORKFLOW" \
+          --results-prefix "$RESULTS_PREFIX" \
+          --limit "$LIMIT" \
+          --public-report-root "$PUBLIC_REPORT_ROOT" \
+          --submission-workflow "$SUBMISSION_WORKFLOW" \
+          --original-workflow "$ORIGINAL_WORKFLOW" \
+          --site-prefix "$SITE_PREFIX"
+    - name: Prepare review-ready history using pinned package
+      id: package
+      if: inputs.image == ''
+      shell: bash
+      env:
+        ACTION_SOURCE: ${{ github.action_path }}/../../..
+        GH_TOKEN: ${{ inputs.github-token }}
+        OUTPUT_DIR: ${{ inputs.output }}
+        FALLBACK_RESULTS: ${{ inputs.fallback-results }}
+        REPO: ${{ inputs.repo }}
+        HISTORY_WORKFLOW: ${{ inputs.history-workflow }}
+        RESULTS_PREFIX: ${{ inputs.results-prefix }}
+        LIMIT: ${{ inputs.limit }}
+        PUBLIC_REPORT_ROOT: ${{ inputs.public-report-root }}
+        SUBMISSION_WORKFLOW: ${{ inputs.submission-workflow }}
+        ORIGINAL_WORKFLOW: ${{ inputs.original-workflow }}
+        SITE_PREFIX: ${{ inputs.site-prefix }}
+      run: >-
+        uv run --no-project --python 3.12 --with "${ACTION_SOURCE}[publisher]"
+        python -m livingproof_evaluator_mcp.review_history prepare-ready
+        --repo "$REPO"
+        --output "$OUTPUT_DIR"
+        --fallback-results "$FALLBACK_RESULTS"
+        --history-workflow "$HISTORY_WORKFLOW"
+        --results-prefix "$RESULTS_PREFIX"
+        --limit "$LIMIT"
+        --public-report-root "$PUBLIC_REPORT_ROOT"
+        --submission-workflow "$SUBMISSION_WORKFLOW"
+        --original-workflow "$ORIGINAL_WORKFLOW"
+        --site-prefix "$SITE_PREFIX"
+    - name: Upload the review-ready history
+      if: inputs.artifact-name != ''
+      uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      with:
+        name: ${{ inputs.artifact-name }}
+        path: ${{ inputs.output }}
+        include-hidden-files: true
+        if-no-files-found: error
