@@ -18,7 +18,11 @@ inputs:
     description: >-
       Optional saved Results directory of this run, used only when no
       default-branch history exists yet (for example a pull request in a new
-      repository). When omitted, a missing history fails the step.
+      repository). When omitted, a missing history fails the step. A path that
+      does not exist or holds no saved runs counts as no fallback. Pass it only
+      on pull requests; leave it empty on default-branch pushes and when
+      republishing after a review, so a missing history fails instead of
+      publishing only this run.
     required: false
     default: ""
   repo:

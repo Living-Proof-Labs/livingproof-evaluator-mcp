@@ -199,7 +199,11 @@ on the repository's default branch, keeping up to `limit` recent distinct runs
 (default and maximum 20). It needs `actions: read` and passes `github.token`
 by default. When that history does not exist yet, for example on the first
 pull request in a new repository, it uses `fallback-results` if the caller gave
-it. Otherwise the step fails. Load failures other than a missing history, such
+it. Otherwise the step fails. A `fallback-results` path that does not exist or
+holds no saved runs counts as no fallback. Pass `fallback-results` only on pull
+requests, and leave it empty on default-branch pushes and when republishing
+after a review, so a missing history fails instead of publishing only this
+run. Load failures other than a missing history, such
 as an HTTP or network error, always fail the step. The Action then overlays
 the latest trusted stacked review revision of each run, attaches the `ai-agent`
 offer to every run, and writes the static `run/<run id>/index.html` pages.
