@@ -27,6 +27,34 @@ jobs:
       - run: |
           task setup
           task verify
+      - name: Stage fallback Results for the prepare-review-history Action smoke test
+        run: >-
+          uv run --locked --no-sync --no-python-downloads python -c
+          "from livingproof_results import copy_golden;
+          copy_golden('$RUNNER_TEMP/prepare-review-history-smoke-results')"
+      - name: Run the prepare-review-history Action from this checkout
+        id: review-history-smoke
+        uses: ./.github/actions/prepare-review-history
+        with:
+          output: ${{ runner.temp }}/prepare-review-history-smoke
+          fallback-results: ${{ runner.temp }}/prepare-review-history-smoke-results
+          artifact-name: prepare-review-history-smoke-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Check the prepare-review-history Action smoke output
+        env:
+          SMOKE_RUNS: ${{ steps.review-history-smoke.outputs.runs }}
+          SMOKE_SOURCE: ${{ steps.review-history-smoke.outputs.source }}
+          SMOKE_OUTPUT: ${{ runner.temp }}/prepare-review-history-smoke
+        run: >-
+          uv run --locked --no-sync --no-python-downloads python -c
+          "import json, os;
+          from pathlib import Path;
+          from livingproof_evaluator_mcp.review_history import relative_offer_problems;
+          out = Path(os.environ['SMOKE_OUTPUT']);
+          ids = sorted(p.name for p in (out / 'runs').iterdir());
+          assert (out / 'index.html').is_file();
+          assert ids and os.environ['SMOKE_RUNS'] == str(len(ids)), os.environ['SMOKE_RUNS'];
+          assert os.environ['SMOKE_SOURCE'] in ('default-branch-history', 'fallback-results');
+          assert relative_offer_problems(out, ids) == []"
       - name: Run the intake Action command from an isolated install
         # Executes the Action's own receive command with only this package
         # installed (uv run --no-project --python 3.12 --with .), as on a runner.

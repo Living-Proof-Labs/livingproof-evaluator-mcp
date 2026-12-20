@@ -200,6 +200,53 @@ class ReviewHistoryError(ValueError):
     """A review-ready history could not be prepared or failed its offer check."""
 
 
+class HistoryDownloadError(ReviewHistoryError):
+    """A history artifact that GitHub listed could not be downloaded."""
+
+
+def _producer_completed_successfully(run: object) -> bool:
+    """Keep only producer runs that completed successfully.
+
+    A recorded FAIL verdict still completes the producer successfully, because
+    verify-action exits 0 for a recorded FAIL. Results uploaded by a producer that
+    later failed, was cancelled, or is still running are not published history.
+    """
+    return (
+        isinstance(run, dict)
+        and run.get("status") == "completed"
+        and run.get("conclusion") == "success"
+    )
+
+
+def _successful_producers_only(fetch):
+    """Drop unsuccessful producer runs from workflow-run listings.
+
+    The filtered page keeps its original length with ineligible placeholder runs,
+    so the adapter's pagination still reads every later page.
+    """
+
+    def filtered(url: str, token: str):
+        payload = fetch(url, token)
+        runs = payload.get("workflow_runs") if isinstance(payload, dict) else None
+        if not isinstance(runs, list):
+            return payload
+        kept = [run for run in runs if _producer_completed_successfully(run)]
+        placeholders = [{"event": "merge_group"}] * (len(runs) - len(kept))
+        return {**payload, "workflow_runs": kept + placeholders}
+
+    return filtered
+
+
+def _download_listed_artifact(adapter, owner: str, repo: str, artifact_id: str, token: str):
+    """Download an artifact GitHub listed; its failure is never a missing history."""
+    try:
+        return adapter.download_artifact_zip(owner, repo, artifact_id, token)
+    except FileNotFoundError as exc:
+        raise HistoryDownloadError(
+            f"History artifact {artifact_id} was listed but could not be downloaded."
+        ) from exc
+
+
 def _load_default_branch_history(
     repo: str,
     output: Path,
@@ -209,6 +256,7 @@ def _load_default_branch_history(
     limit: int,
 ) -> None:
     import os
+    from functools import partial
 
     from livingproof_results_github_actions import adapter
 
@@ -222,7 +270,32 @@ def _load_default_branch_history(
         token,
         name_prefix=prefix,
         limit=limit,
+        json_fetcher=_successful_producers_only(adapter._github_get_json),
+        zip_fetcher=partial(_download_listed_artifact, adapter),
     )
+
+
+def _keep_indexed_runs(results_dir: Path) -> None:
+    """Drop the adapter's extra ``limit + 1`` run staged only to compute more_available."""
+    index_file = results_dir / "index.json"
+    if not index_file.is_file():
+        return
+    listed = {
+        entry["id"] for entry in json.loads(index_file.read_text(encoding="utf-8")).get("runs", [])
+    }
+    for run_id in run_ids(results_dir):
+        if run_id not in listed:
+            shutil.rmtree(results_dir / "runs" / run_id)
+
+
+def _cap_runs(results_dir: Path, limit: int) -> None:
+    """Keep at most the newest ``limit`` runs, by the run ID order the index uses."""
+    ids = _saved_runs(results_dir)
+    if len(ids) <= limit:
+        return
+    for run_id in ids[:-limit]:
+        shutil.rmtree(results_dir / "runs" / run_id)
+    rebuild_index(results_dir)
 
 
 def _saved_runs(results_dir: Path) -> list[str]:
@@ -258,8 +331,15 @@ def select_history_results(
     except FileNotFoundError as exc:
         missing = exc
     if missing is None and _saved_runs(loaded):
+        _keep_indexed_runs(loaded)
+        _cap_runs(loaded, limit)
         return loaded, DEFAULT_BRANCH_HISTORY
     if fallback_results is not None and _saved_runs(fallback_results):
+        if len(_saved_runs(fallback_results)) > limit:
+            capped = work / "fallback-results"
+            shutil.copytree(fallback_results, capped)
+            _cap_runs(capped, limit)
+            return capped, FALLBACK_RESULTS
         return fallback_results, FALLBACK_RESULTS
     error = ReviewHistoryError(
         "No default-branch report history could be loaded and no fallback Results were used."
