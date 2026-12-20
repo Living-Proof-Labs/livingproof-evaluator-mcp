@@ -151,6 +151,7 @@ dependencies = [
 [package.optional-dependencies]
 publisher = [
     { name = "livingproof-reporter" },
+    { name = "livingproof-results-github-actions" },
     { name = "livingproof-verifier" },
 ]
 
@@ -172,6 +173,7 @@ requires-dist = [
     { name = "click", specifier = ">=8.1" },
     { name = "livingproof-reporter", marker = "extra == 'publisher'", specifier = ">=5.0.0,<6" },
     { name = "livingproof-results", specifier = ">=4.8.0,<5" },
+    { name = "livingproof-results-github-actions", marker = "extra == 'publisher'" },
     { name = "livingproof-verifier", marker = "extra == 'publisher'", specifier = ">=20.14.0,<21" },
 ]
 provides-extras = ["publisher"]
@@ -213,6 +215,19 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/ee/c6/1f1a7e7dbb18fcd6e9f742fd3bf060540f24d8e7d25a652f4afb3ffb244e/livingproof_results-4.9.1.tar.gz", hash = "sha256:89b783c8e8047e0f554f48ff24db1649c774d6dc54f3926bd3d83b1dee6afb63", size = 124050, upload-time = "2026-12-20T02:47:56.944Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/ad/1d/54b909c38a0de128cdb29c9cbc8dacb0e7a66647104acef1edbffd61e7e6/livingproof_results-4.9.1-py3-none-any.whl", hash = "sha256:750dbe53f415efed7ba5f8701f80d8dabb8078f19f731f24fb9f307fb6a66216", size = 44745, upload-time = "2026-12-20T02:47:55.729Z" },
+]
+
+[[package]]
+name = "livingproof-results-github-actions"
+version = "4.7.2"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "click" },
+    { name = "livingproof-results" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/ab/9c/89ae150ef598d3dd5ab0b20fb7a1e500a8115f16bb466a2ccedf118471ca/livingproof_results_github_actions-4.7.2.tar.gz", hash = "sha256:3bbe306655990fcec4edc8ab2ba2a232b7795a865ecaaf925774cb93c98128c4", size = 117943, upload-time = "2026-12-20T14:44:40.749Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/cf/89/56b732ba1fb619d38f35ab89bc4538eb1c9b4745228bc5f5e4222e95e02e/livingproof_results_github_actions-4.7.2-py3-none-any.whl", hash = "sha256:b994f39fc17d2fcd95d7d408bb7cce105c37294f787c00a5c34902563db73dc4", size = 22488, upload-time = "2026-12-20T14:44:39.75Z" },
 ]
 
 [[package]]

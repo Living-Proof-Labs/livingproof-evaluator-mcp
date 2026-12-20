@@ -164,3 +164,51 @@ revisions (`r2+`) onto loaded `r1` runs, attaches the `ai-agent` offer to
 unreviewed `r1` runs, and writes static `run/<run id>/index.html` pages, run
 `python -m livingproof_evaluator_mcp.review_history` (or
 `livingproof evaluator-mcp prepare-review-history`).
+
+## Prepare the review-ready history in a consumer workflow
+
+To publish a report history that is ready for human review, call
+`.github/actions/prepare-review-history`. One `uses:` step replaces loading the
+history, falling back when no history exists yet, overlaying accepted review
+revisions, attaching offers, and checking that the offers are relative. The
+step needs no inline `docker run`, shell, or Python, and it does not call
+`report-action` or `attach-review-offer`, so there is no second report artifact
+to collide with. The same step works in the `verify-and-report` job and in a
+job that republishes the history after a review:
+
+```yaml
+      # verify-and-report: allow this run's Results only on a pull request,
+      # before the workflow has saved default-branch history.
+      - name: Prepare the review-ready history
+        uses: Living-Proof-Labs/livingproof-evaluator-mcp/.github/actions/prepare-review-history@<commit-sha>
+        with:
+          output: ${{ runner.temp }}/livingproof-review-history
+          fallback-results: ${{ github.event_name == 'pull_request' && format('{0}/livingproof-results', runner.temp) || '' }}
+          image: ${{ env.RUNTIME }}
+
+      # republish after a review: no fallback, so a missing history fails.
+      - name: Prepare the review-ready history
+        uses: Living-Proof-Labs/livingproof-evaluator-mcp/.github/actions/prepare-review-history@<commit-sha>
+        with:
+          output: ${{ runner.temp }}/livingproof-review-history
+          image: ${{ env.RUNTIME }}
+```
+
+The Action loads the `livingproof-results-*` saves of `verify-and-report.yml`
+on the repository's default branch, keeping up to `limit` recent distinct runs
+(default and maximum 20). It needs `actions: read` and passes `github.token`
+by default. When that history does not exist yet, for example on the first
+pull request in a new repository, it uses `fallback-results` if the caller gave
+it. Otherwise the step fails. Load failures other than a missing history, such
+as an HTTP or network error, always fail the step. The Action then overlays
+the latest trusted stacked review revision of each run, attaches the `ai-agent`
+offer to every run, and writes the static `run/<run id>/index.html` pages.
+Without `public-report-root`, it fails unless every offer links to the relative
+`run/<run id>/` page. It sets the `runs` output (the number of runs) and the
+`source` output (`default-branch-history` or `fallback-results`). Pass
+`artifact-name` to upload the history under a name you choose. Omit `image` to
+run the pinned Action commit's package instead of a container image.
+
+The same behavior is available from the command line as
+`python -m livingproof_evaluator_mcp.review_history prepare-ready` or
+`livingproof evaluator-mcp prepare-review-ready-history`.

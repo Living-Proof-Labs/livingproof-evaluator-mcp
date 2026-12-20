@@ -1,0 +1,467 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Tests for the review-ready history prepared for consumer workflows (#113)."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+from hashlib import sha256
+from pathlib import Path
+
+import pytest
+from click.testing import CliRunner
+from livingproof_results import RunWriter, copy_golden, rebuild_index, save_run, verify_run
+
+from livingproof_evaluator_mcp import review_history
+from livingproof_evaluator_mcp.cli import evaluator_mcp
+from livingproof_evaluator_mcp.report_reviews import OFFER, compose
+from livingproof_evaluator_mcp.review_history import (
+    DEFAULT_BRANCH_HISTORY,
+    FALLBACK_RESULTS,
+    ReviewHistoryError,
+    prepare_review_ready_history,
+    relative_offer_problems,
+    select_history_results,
+)
+from livingproof_evaluator_mcp.review_publication import SITE
+from livingproof_evaluator_mcp.submit_review import FORMAT, WORKFLOW
+
+REPO = "Example/robot-reports"
+SUBMISSION_WORKFLOW = f"https://github.com/{REPO}/actions/workflows/submit-review.yml"
+PUBLIC_ROOT = "https://docs.example.com/robot-reports/reports/history"
+
+
+def _make_receipt(path: Path, saved: Path, request_id: str, verdict: str, rationale: str) -> None:
+    payload = {
+        "run_id": verify_run(saved).id,
+        "run_sha256": sha256((saved / "run.json").read_bytes()).hexdigest(),
+        "request_id": request_id,
+        "verdict": verdict,
+        "rationale": rationale,
+        "assisting_client": "chatgpt",
+    }
+    raw = json.dumps(payload).encode()
+    path.mkdir(parents=True)
+    (path / "submitted-payload.json").write_bytes(raw)
+    (path / "accepted-review.json").write_text(
+        json.dumps(
+            {
+                "format": FORMAT,
+                "repository": REPO,
+                "workflow": WORKFLOW,
+                "workflow_run_id": "42",
+                "actor": "aroller",
+                "actor_id": "312949",
+                "accepted_at": "2026-12-19T05:00:00Z",
+                "payload_sha256": sha256(raw).hexdigest(),
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+def _fake_assembler(staged: Path, output: Path) -> None:
+    output.mkdir(parents=True)
+    shutil.copytree(staged / "runs", output / "runs")
+    (output / "index.html").write_text("<html>viewer</html>", encoding="utf-8")
+    (output / "index.json").write_text(
+        (staged / "index.json").read_text(encoding="utf-8"), encoding="utf-8"
+    )
+
+
+class _FakeStore:
+    def __init__(
+        self, artifacts: list[dict], payloads: dict[int, Path], trusted_runs: dict[int, str]
+    ):
+        self.repo = REPO
+        self._artifacts = artifacts
+        self._payloads = payloads
+        self._trusted = trusted_runs
+
+    def trusted(self, run_id: int, workflow: str) -> bool:
+        return self._trusted.get(run_id) == workflow
+
+    def artifacts(self, name: str | None = None):
+        for item in self._artifacts:
+            if name is None or item["name"] == name:
+                yield item
+
+    def fetch(self, artifact: dict, target: Path) -> None:
+        shutil.copytree(self._payloads[artifact["id"]], target)
+
+
+OFFER_TAIL = Path("evaluators") / OFFER / "output" / "offer.json"
+
+
+def _multi_run_results(root: Path, extra: int) -> tuple[Path, list[str]]:
+    """Golden run plus ``extra`` further saved runs, as a loaded history would hold."""
+    results = copy_golden(root)
+    for index in range(extra):
+        folder = root.parent / f"{root.name}-extra-{index}"
+        verdict = "FAIL" if index % 2 else "PASS"
+        writer = RunWriter(folder)
+        writer.add_evaluator("history-extra", title="Extra run", version="1.0.0", verdict=verdict)
+        writer.finish(trial=f"history-extra-{index}", verdict=verdict)
+        save_run(results, folder)
+    rebuild_index(results)
+    return results, sorted(p.name for p in (results / "runs").iterdir())
+
+
+class _Loader:
+    """Stand-in for the default-branch Results history load."""
+
+    def __init__(self, source: Path | None = None, error: Exception | None = None):
+        self.source = source
+        self.error = error
+        self.calls: list[dict] = []
+
+    def __call__(self, repo, output, *, workflow, prefix, limit):
+        self.calls.append({"repo": repo, "workflow": workflow, "prefix": prefix, "limit": limit})
+        if self.error is not None:
+            raise self.error
+        if self.source is not None:
+            shutil.copytree(self.source, output)
+
+
+def _offer_url(output: Path, run_id: str) -> str:
+    offer = output / "runs" / run_id / OFFER_TAIL
+    return json.loads(offer.read_text(encoding="utf-8"))["run_url"]
+
+
+def _prepare(output: Path, loader, **kwargs):
+    options = {
+        "repo": REPO,
+        "submission_workflow": SUBMISSION_WORKFLOW,
+        "store": _FakeStore([], {}, {}),
+        **kwargs,
+    }
+    return prepare_review_ready_history(output, loader=loader, **options)
+
+
+def test_multi_run_default_branch_history_gets_relative_offers_on_every_run(tmp_path):
+    history, ids = _multi_run_results(tmp_path / "history-results", 2)
+    loader = _Loader(history)
+    fallback, _ = _multi_run_results(tmp_path / "fallback", 0)
+    output = tmp_path / "ready"
+
+    prepared, source = _prepare(output, loader, fallback_results=fallback)
+
+    assert source == DEFAULT_BRANCH_HISTORY
+    assert sorted(prepared) == ids and len(ids) == 3
+    assert loader.calls == [
+        {
+            "repo": REPO,
+            "workflow": "verify-and-report.yml",
+            "prefix": "livingproof-results-",
+            "limit": 20,
+        }
+    ]
+    for run_id in ids:
+        assert _offer_url(output, run_id) == f"run/{run_id}/"
+        assert (output / "run" / run_id / "index.html").is_file()
+        manifest = verify_run(output / "runs" / run_id).manifest
+        assert manifest["evaluators"][-1]["id"] == OFFER
+    assert relative_offer_problems(output, ids) == []
+
+
+def test_twenty_run_history_gets_relative_offers_on_every_run(tmp_path):
+    history, ids = _multi_run_results(tmp_path / "history-results", 19)
+    output = tmp_path / "ready"
+
+    prepared, _ = _prepare(output, _Loader(history))
+
+    assert len(ids) == 20 and sorted(prepared) == ids
+    assert all(_offer_url(output, run_id) == f"run/{run_id}/" for run_id in ids)
+
+
+def test_single_run_history_gets_relative_offer(tmp_path):
+    history, ids = _multi_run_results(tmp_path / "history-results", 0)
+    output = tmp_path / "ready"
+
+    prepared, source = _prepare(output, _Loader(history))
+
+    assert (prepared, source) == (ids, DEFAULT_BRANCH_HISTORY)
+    assert _offer_url(output, ids[0]) == f"run/{ids[0]}/"
+
+
+def test_missing_default_branch_history_falls_back_to_this_runs_results(tmp_path):
+    fallback, ids = _multi_run_results(tmp_path / "this-run", 0)
+    output = tmp_path / "ready"
+
+    prepared, source = _prepare(
+        output,
+        _Loader(error=FileNotFoundError("no default-branch artifacts")),
+        fallback_results=fallback,
+    )
+
+    assert (prepared, source) == (ids, FALLBACK_RESULTS)
+    assert _offer_url(output, ids[0]) == f"run/{ids[0]}/"
+
+
+def test_history_loaded_without_runs_falls_back_when_allowed(tmp_path):
+    fallback, _ = _multi_run_results(tmp_path / "this-run", 0)
+
+    def empty_load(repo, output, **kwargs):
+        (output / "runs").mkdir(parents=True)
+
+    selected, source = select_history_results(
+        REPO, tmp_path / "work", fallback_results=fallback, loader=empty_load
+    )
+    assert (selected, source) == (fallback, FALLBACK_RESULTS)
+
+
+def test_missing_history_without_fallback_fails(tmp_path):
+    with pytest.raises(ReviewHistoryError) as caught:
+        _prepare(tmp_path / "ready", _Loader(error=FileNotFoundError("none")))
+    assert isinstance(caught.value.__cause__, FileNotFoundError)
+    assert not (tmp_path / "ready").exists()
+
+
+def test_missing_history_with_empty_fallback_fails(tmp_path):
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    with pytest.raises(ReviewHistoryError):
+        _prepare(
+            tmp_path / "ready",
+            _Loader(error=FileNotFoundError("none")),
+            fallback_results=empty,
+        )
+
+
+class _StoreUnavailable(Exception):
+    """Stands in for the adapter's StoreUnavailableError (an HTTP or network failure)."""
+
+
+@pytest.mark.parametrize("error", [PermissionError("HTTP 403"), _StoreUnavailable("HTTP 500")])
+def test_history_load_failures_other_than_missing_are_not_hidden_by_fallback(tmp_path, error):
+    fallback, _ = _multi_run_results(tmp_path / "this-run", 0)
+    with pytest.raises(type(error)):
+        _prepare(tmp_path / "ready", _Loader(error=error), fallback_results=fallback)
+    assert not (tmp_path / "ready").exists()
+
+
+@pytest.mark.parametrize("limit", [0, 21])
+def test_history_limit_outside_one_to_twenty_is_rejected(tmp_path, limit):
+    loader = _Loader(error=FileNotFoundError("none"))
+    with pytest.raises(ReviewHistoryError):
+        _prepare(tmp_path / "ready", loader, limit=limit)
+    assert loader.calls == []
+
+
+def test_history_limit_is_passed_to_the_loader(tmp_path):
+    history, _ = _multi_run_results(tmp_path / "history-results", 1)
+    loader = _Loader(history)
+    _prepare(
+        tmp_path / "ready",
+        loader,
+        limit=2,
+        history_workflow="qualify.yml",
+        results_prefix="custom-",
+    )
+    assert loader.calls[0]["limit"] == 2
+    assert loader.calls[0]["workflow"] == "qualify.yml"
+    assert loader.calls[0]["prefix"] == "custom-"
+
+
+def test_existing_output_directory_is_refused_before_loading(tmp_path):
+    output = tmp_path / "ready"
+    output.mkdir()
+    loader = _Loader(error=FileNotFoundError("none"))
+    with pytest.raises(ReviewHistoryError):
+        _prepare(output, loader)
+    assert loader.calls == []
+
+
+def test_accepted_review_revision_is_overlaid_with_relative_offer(tmp_path):
+    history, ids = _multi_run_results(tmp_path / "history-results", 1)
+    run_id = ids[0]
+    saved = history / "runs" / run_id
+    receipt = tmp_path / "receipt"
+    _make_receipt(receipt, saved, "req-ready-1", "FAIL", "Reviewed and failed.")
+    rev2 = tmp_path / "rev2-results"
+    compose(
+        saved,
+        rev2 / "runs" / run_id,
+        [receipt],
+        revision=2,
+        public_run_url=f"run/{run_id}/",
+        submission_workflow=SUBMISSION_WORKFLOW,
+    )
+    rebuild_index(rev2)
+    site = tmp_path / "site"
+    site.mkdir()
+    store = _FakeStore(
+        [
+            {
+                "id": 201,
+                "name": f"livingproof-results-{run_id}-r2",
+                "workflow_run": {"id": 30},
+                "expired": False,
+            },
+            {
+                "id": 202,
+                "name": f"{SITE}{run_id}-r2",
+                "workflow_run": {"id": 30},
+                "expired": False,
+            },
+        ],
+        {201: rev2, 202: site},
+        {30: ".github/workflows/submit-review.yml"},
+    )
+    output = tmp_path / "ready"
+
+    prepared, _ = _prepare(output, _Loader(history), store=store)
+
+    assert sorted(prepared) == ids
+    reviewed = verify_run(output / "runs" / run_id).manifest
+    assert reviewed["revision"] == 2
+    assert any(e["id"].startswith("human-review-") for e in reviewed["evaluators"])
+    for rid in ids:
+        assert _offer_url(output, rid) == f"run/{rid}/"
+
+
+def test_absolute_offer_fails_the_relative_offer_check(tmp_path, monkeypatch):
+    history, _ = _multi_run_results(tmp_path / "history-results", 1)
+    real = review_history.prepare_history
+
+    def absolute_offer(results_dir, output, **kwargs):
+        ids = real(results_dir, output, **kwargs)
+        offer = output / "runs" / ids[0] / OFFER_TAIL
+        offer.write_text(json.dumps({"run_url": f"https://example.com/run/{ids[0]}/"}))
+        return ids
+
+    monkeypatch.setattr(review_history, "prepare_history", absolute_offer)
+    with pytest.raises(ReviewHistoryError):
+        _prepare(tmp_path / "ready", _Loader(history))
+
+
+def test_relative_offer_problems_reports_missing_offer_and_missing_page(tmp_path):
+    history, ids = _multi_run_results(tmp_path / "history-results", 1)
+    output = tmp_path / "ready"
+    _prepare(output, _Loader(history))
+    (output / "runs" / ids[0] / OFFER_TAIL).unlink()
+    (output / "run" / ids[1] / "index.html").unlink()
+
+    problems = relative_offer_problems(output, ids)
+
+    assert len(problems) == 2
+
+
+def test_public_report_root_keeps_absolute_offers_without_relative_check(tmp_path):
+    history, ids = _multi_run_results(tmp_path / "history-results", 1)
+    output = tmp_path / "ready"
+    root = "https://reports.example.com/site"
+
+    _prepare(output, _Loader(history), public_report_root=root)
+
+    for run_id in ids:
+        assert _offer_url(output, run_id) == f"{root}/run/{run_id}/"
+
+
+def _stub_loader_script(body: str) -> str:
+    return (
+        "from livingproof_evaluator_mcp import review_history as rh\n"
+        "from livingproof_evaluator_mcp.review_history import prepare_ready_main\n"
+        + body
+        + "\nprepare_ready_main()\n"
+    )
+
+
+_MISSING = (
+    "def _missing(*a, **k):\n    raise FileNotFoundError('none')\n"
+    "rh._load_default_branch_history = _missing\n"
+    "rh.Store = lambda repo: type('S', (), {'artifacts': lambda self, name=None: iter(())})()\n"
+)
+
+
+def test_module_prepare_ready_writes_outputs_and_falls_back(tmp_path):
+    fallback, ids = _multi_run_results(tmp_path / "this-run", 1)
+    github_output = tmp_path / "github-output"
+    github_output.touch()
+    output = tmp_path / "ready"
+
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            _stub_loader_script(_MISSING),
+            "--repo",
+            REPO,
+            "--output",
+            str(output),
+            "--fallback-results",
+            str(fallback),
+            "--submission-workflow",
+            SUBMISSION_WORKFLOW,
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+        env={**os.environ, "GITHUB_OUTPUT": str(github_output)},
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert (
+        github_output.read_text(encoding="utf-8") == f"runs={len(ids)}\nsource=fallback-results\n"
+    )
+    for run_id in ids:
+        assert _offer_url(output, run_id) == f"run/{run_id}/"
+
+
+def test_module_prepare_ready_fails_cleanly_without_history_or_fallback(tmp_path):
+    output = tmp_path / "ready"
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            _stub_loader_script(_MISSING),
+            "--repo",
+            REPO,
+            "--output",
+            str(output),
+            "--fallback-results",
+            "",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode != 0
+    assert not output.exists()
+
+
+def test_umbrella_cli_prepare_review_ready_history_reports_errors(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        review_history, "_load_default_branch_history", _Loader(error=FileNotFoundError("none"))
+    )
+    result = CliRunner().invoke(
+        evaluator_mcp,
+        ["prepare-review-ready-history", "--repo", REPO, "--output", str(tmp_path / "ready")],
+    )
+    assert result.exit_code != 0
+    assert isinstance(result.exception, SystemExit)
+
+
+def test_umbrella_cli_prepare_review_ready_history_uses_loaded_history(tmp_path, monkeypatch):
+    history, ids = _multi_run_results(tmp_path / "history-results", 2)
+    monkeypatch.setattr(review_history, "_load_default_branch_history", _Loader(history))
+    monkeypatch.setattr(review_history, "Store", lambda repo: _FakeStore([], {}, {}))
+    output = tmp_path / "ready"
+    result = CliRunner().invoke(
+        evaluator_mcp,
+        [
+            "prepare-review-ready-history",
+            "--repo",
+            REPO,
+            "--output",
+            str(output),
+            "--submission-workflow",
+            SUBMISSION_WORKFLOW,
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    for run_id in ids:
+        assert _offer_url(output, run_id) == f"run/{run_id}/"
