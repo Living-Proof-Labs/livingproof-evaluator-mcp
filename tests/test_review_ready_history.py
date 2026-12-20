@@ -485,3 +485,139 @@ def test_umbrella_cli_prepare_review_ready_history_uses_loaded_history(tmp_path,
     assert result.exit_code == 0, result.output
     for run_id in ids:
         assert _offer_url(output, run_id) == f"run/{run_id}/"
+
+
+def _staged_like_adapter(root: Path, extra: int, limit: int) -> tuple[Path, list[str]]:
+    """Results as the adapter stages them: ``limit + 1`` runs, index lists newest ``limit``."""
+    results, ids = _multi_run_results(root, extra)
+    rebuild_index(results, limit=limit, source={"kind": "github-actions", "location": REPO})
+    return results, ids
+
+
+def _published_runs(output: Path) -> list[str]:
+    return sorted(p.name for p in (output / "runs").iterdir())
+
+
+@pytest.mark.parametrize(("limit", "extra"), [(1, 1), (2, 2), (20, 20)])
+def test_limit_publishes_only_the_newest_limit_runs_not_the_staged_extra(tmp_path, limit, extra):
+    history, ids = _staged_like_adapter(tmp_path / "history-results", extra, limit)
+    assert len(ids) == limit + 1
+    output = tmp_path / "ready"
+
+    prepared, source = _prepare(output, _Loader(history), limit=limit)
+
+    assert source == DEFAULT_BRANCH_HISTORY
+    assert sorted(prepared) == ids[-limit:]
+    assert _published_runs(output) == ids[-limit:]
+    assert ids[0] not in _published_runs(output)
+
+
+def test_fallback_results_are_capped_to_the_limit_without_changing_them(tmp_path):
+    fallback, ids = _multi_run_results(tmp_path / "this-run", 2)
+    output = tmp_path / "ready"
+
+    prepared, source = _prepare(
+        output,
+        _Loader(error=FileNotFoundError("none")),
+        fallback_results=fallback,
+        limit=2,
+    )
+
+    assert source == FALLBACK_RESULTS
+    assert sorted(prepared) == ids[-2:]
+    assert _published_runs(fallback) == ids
+
+
+def test_listed_artifact_download_404_is_a_download_error_not_missing_history():
+    from livingproof_evaluator_mcp.review_history import (
+        HistoryDownloadError,
+        _download_listed_artifact,
+    )
+
+    class _Adapter:
+        @staticmethod
+        def download_artifact_zip(owner, repo, artifact_id, token):
+            raise FileNotFoundError("artifact zip HTTP 404")
+
+    with pytest.raises(HistoryDownloadError) as caught:
+        _download_listed_artifact(_Adapter, "Example", "robot-reports", "42", "token")
+    assert isinstance(caught.value.__cause__, FileNotFoundError)
+    assert not isinstance(caught.value, FileNotFoundError)
+
+
+def test_artifact_download_404_fails_instead_of_falling_back(tmp_path):
+    from livingproof_evaluator_mcp.review_history import HistoryDownloadError
+
+    fallback, _ = _multi_run_results(tmp_path / "this-run", 0)
+    with pytest.raises(HistoryDownloadError):
+        _prepare(
+            tmp_path / "ready",
+            _Loader(error=HistoryDownloadError("artifact zip HTTP 404")),
+            fallback_results=fallback,
+        )
+    assert not (tmp_path / "ready").exists()
+
+
+def test_module_prepare_ready_exits_nonzero_on_artifact_download_404(tmp_path):
+    fallback, _ = _multi_run_results(tmp_path / "this-run", 0)
+    script = _stub_loader_script(
+        "def _gone(*a, **k):\n"
+        "    raise rh.HistoryDownloadError('artifact zip HTTP 404')\n"
+        "rh._load_default_branch_history = _gone\n"
+    )
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            script,
+            "--repo",
+            REPO,
+            "--output",
+            str(tmp_path / "ready"),
+            "--fallback-results",
+            str(fallback),
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode != 0
+    assert not (tmp_path / "ready").exists()
+
+
+def _run(status, conclusion, **extra):
+    return {
+        "id": 1,
+        "event": "push",
+        "head_branch": "main",
+        "status": status,
+        "conclusion": conclusion,
+        **extra,
+    }
+
+
+def test_producer_filter_keeps_only_successfully_completed_runs_and_page_length():
+    from livingproof_evaluator_mcp.review_history import _successful_producers_only
+
+    page = [
+        _run("completed", "success"),
+        _run("completed", "failure"),
+        _run("in_progress", None),
+        _run("completed", "cancelled"),
+        _run("completed", "timed_out"),
+        _run("completed", "success", event="workflow_dispatch"),
+    ]
+    fetch = _successful_producers_only(lambda url, token: {"workflow_runs": list(page)})
+
+    runs = fetch("https://api.github.com/x/actions/workflows/1/runs", "t")["workflow_runs"]
+
+    assert len(runs) == len(page)
+    kept = [run for run in runs if run.get("event") != "merge_group"]
+    assert kept == [page[0], page[5]]
+
+
+def test_producer_filter_leaves_other_listings_unchanged():
+    from livingproof_evaluator_mcp.review_history import _successful_producers_only
+
+    payload = {"artifacts": [{"id": 1}]}
+    assert _successful_producers_only(lambda url, token: payload)("u", "t") is payload
