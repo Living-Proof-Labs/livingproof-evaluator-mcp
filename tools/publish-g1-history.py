@@ -13,6 +13,7 @@ from tempfile import TemporaryDirectory
 from livingproof_results import select_latest_snapshot
 
 from livingproof_evaluator_mcp.g1_reviews import Store, candidates, snapshot
+from livingproof_evaluator_mcp.review_report import write_run_page
 
 RUN_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 PREFIX = "g1-hallway-site-"
@@ -102,7 +103,13 @@ def overlay_reviews(repo, stage):
         target = archive / run_id
         baseline = snapshot(target / "runs" / run_id)
         choices = [(baseline, target)]
-        for rank, _, site in candidates(store, run_id, artifacts):
+        for rank, _, site in candidates(
+            store,
+            run_id,
+            artifacts,
+            original_workflow=".github/workflows/g1-hallway.yml",
+            site_prefix=PREFIX,
+        ):
             if rank == 1:
                 continue
             with TemporaryDirectory() as directory:
@@ -134,6 +141,9 @@ def render_report(selected, output):
             shutil.copytree(source, stage / "runs" / run_id)
         rebuild_index(stage)
         render(stage, output)
+        for _, run_id in selected:
+            shown = json.loads((output / "runs" / run_id / "run.json").read_bytes())
+            write_run_page(output, run_id, shown["verdict"], shown.get("automated_verdict"))
 
 
 def assemble(stage, output, *, renderer=None):

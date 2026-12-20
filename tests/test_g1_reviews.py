@@ -4,6 +4,7 @@ import pytest
 from livingproof_evaluator_mcp.review_publication import (
     ORIGINAL,
     RECEIVER,
+    SITE,
     candidates,
     is_replay,
 )
@@ -22,9 +23,11 @@ class Store:
 
 
 def test_only_paired_revisions_from_trusted_workflows_are_candidates():
+    assert ORIGINAL == ".github/workflows/verify-and-report.yml"
+    assert SITE == "livingproof-report-site-"
     original = artifact(f"livingproof-results-{RUN}-r1", 11)
     successor = artifact(f"livingproof-results-{RUN}-r2", 15)
-    site = artifact(f"g1-hallway-site-{RUN}-r2", 15)
+    site = artifact(f"{SITE}{RUN}-r2", 15)
     inbox = [
         artifact(f"livingproof-results-{OTHER}-r3", 15),
         artifact(f"livingproof-results-{RUN}-r4", 17),
@@ -52,11 +55,11 @@ def test_exact_replay_is_noop_but_conflicting_request_is_rejected():
         is_replay(previous, "once", ({"rationale": "changed"}, "123"))
 
 
-def test_template_settings_do_not_accept_the_hallway_workflow_or_site_prefix():
-    origin = ".github/workflows/verify-and-report.yml"
-    prefix = "template-review-site-"
+def test_custom_settings_do_not_accept_default_workflow_or_site_prefix():
+    origin = ".github/workflows/qualify.yml"
+    prefix = "qualification-report-site-"
 
-    class TemplateStore:
+    class CustomStore:
         def trusted(self, run, workflow):
             return {11: ORIGINAL, 12: origin, 15: RECEIVER}.get(run) == workflow
 
@@ -64,11 +67,11 @@ def test_template_settings_do_not_accept_the_hallway_workflow_or_site_prefix():
     wrong = artifact(f"livingproof-results-{RUN}-r1", 11)
     successor = artifact(f"livingproof-results-{RUN}-r2", 15)
     site = artifact(f"{prefix}{RUN}-r2", 15)
-    old_site = artifact(f"g1-hallway-site-{RUN}-r2", 15)
+    default_site = artifact(f"{SITE}{RUN}-r2", 15)
     assert candidates(
-        TemplateStore(),
+        CustomStore(),
         RUN,
-        [original, wrong, successor, site, old_site],
+        [original, wrong, successor, site, default_site],
         original_workflow=origin,
         site_prefix=prefix,
     ) == [(1, original, None), (2, successor, site)]

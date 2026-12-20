@@ -84,8 +84,8 @@ def compose_review_run(saved_run, output, receipt, public_run_url, submission_wo
 @click.option("--output", required=True, type=click.Path(file_okay=False, path_type=Path))
 @click.option("--public-report-root", default="")
 @click.option("--submission-workflow", default="")
-@click.option("--original-workflow", default=".github/workflows/g1-hallway.yml")
-@click.option("--site-prefix", default="g1-hallway-site-")
+@click.option("--original-workflow", default=".github/workflows/verify-and-report.yml")
+@click.option("--site-prefix", default="livingproof-report-site-")
 def prepare_review_history(
     repo,
     results_dir,

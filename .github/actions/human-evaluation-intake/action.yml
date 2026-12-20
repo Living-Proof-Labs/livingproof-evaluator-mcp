@@ -8,38 +8,36 @@
 name: Human evaluation intake
 description: >-
   Validate the GitHub caller and payload of one dispatched human review, retain
-  the accepted receipt in the repository that ran the workflow, and optionally
-  compose and retain the next stacked Results revision.
+  the accepted receipt in the repository that ran the workflow, and compose and
+  retain the next stacked Results revision when a trusted revision-1 artifact
+  exists.
 inputs:
   public-report-root:
     description: >-
-      Optional public HTTPS base URL for published reports. When set and the
-      review is accepted, also compose and retain the next stacked Results
-      revision and reviewed report site.
+      Optional public HTTPS base URL for published reports. When omitted,
+      relative run/<run_id>/ links are written by default.
     required: false
     default: ""
   original-workflow:
     description: >-
-      Workflow file path that produced revision 1 Results (used when
-      public-report-root is set).
+      Workflow file path that produced revision 1 Results on the repository
+      default branch.
     required: false
-    default: ".github/workflows/g1-hallway.yml"
+    default: ".github/workflows/verify-and-report.yml"
   site-prefix:
     description: >-
-      Artifact name prefix for retained reviewed report sites (used when
-      public-report-root is set).
+      Artifact name prefix for retained reviewed report sites.
     required: false
-    default: "g1-hallway-site-"
+    default: "livingproof-report-site-"
   report-layout:
     description: >-
-      Public report URL layout: 'per-run' (<root>/<run_id>/run/<run_id>/) or
-      'shared' (<root>/run/<run_id>/).
+      Public report URL layout when public-report-root is set: 'per-run'
+      (<root>/<run_id>/run/<run_id>/) or 'shared' (<root>/run/<run_id>/).
     required: false
     default: "per-run"
   github-token:
     description: >-
-      GitHub token with actions:read for resolving trusted revision artifacts
-      when public-report-root is set.
+      GitHub token with actions:read for resolving trusted revision artifacts.
     required: false
     default: ${{ github.token }}
 outputs:
@@ -74,7 +72,7 @@ runs:
         retention-days: 90
     - name: Resolve and compose the next Results revision
       id: revision
-      if: steps.receive.outputs.accepted == 'true' && inputs.public-report-root != ''
+      if: steps.receive.outputs.accepted == 'true'
       shell: bash
       env:
         INTAKE_SOURCE: ${{ github.action_path }}/../../..

@@ -48,10 +48,14 @@
     unavailable.hidden = false;
     unavailable.textContent = reason;
     if (typeof sharedUrl !== "string" || typeof pageUrl !== "string") return;
+    if (!sharedUrl.trim()) {
+      unavailable.textContent = "The report supplied an invalid review link.";
+      return;
+    }
     let report, opened;
     try {
-      report = new URL(sharedUrl);
       opened = new URL(pageUrl);
+      report = new URL(sharedUrl, opened);
     } catch {
       unavailable.textContent = "The report supplied an invalid review link.";
       return;

@@ -17,8 +17,8 @@ from livingproof_evaluator_mcp.review_report import build
 from livingproof_evaluator_mcp.submit_review import validated_review
 
 RECEIVER = ".github/workflows/submit-review.yml"
-ORIGINAL = ".github/workflows/g1-hallway.yml"
-SITE = "g1-hallway-site-"
+ORIGINAL = ".github/workflows/verify-and-report.yml"
+SITE = "livingproof-report-site-"
 RESULTS = "livingproof-results-"
 REPORT_LAYOUTS = ("per-run", "shared")
 
@@ -28,18 +28,34 @@ def gh(*args):
 
 
 class Store:
-    def __init__(self, repo):
+    def __init__(self, repo, *, default_branch=None):
         self.repo = repo
         self.runs = {}
+        self._default_branch = default_branch
+
+    def default_branch(self):
+        if self._default_branch is None:
+            info = json.loads(gh("api", f"repos/{self.repo}"))
+            branch = info.get("default_branch")
+            if not isinstance(branch, str) or not branch:
+                raise ValueError(f"Could not determine default branch for {self.repo}.")
+            self._default_branch = branch
+        return self._default_branch
 
     def trusted(self, run_id, workflow):
         if run_id not in self.runs:
             self.runs[run_id] = json.loads(gh("api", f"repos/{self.repo}/actions/runs/{run_id}"))
         run = self.runs[run_id]
+        branch = self._default_branch or (run.get("repository") or {}).get("default_branch")
+        if not isinstance(branch, str) or not branch:
+            branch = self.default_branch()
+        allowed_events = (
+            ("workflow_dispatch",) if workflow == RECEIVER else ("push", "workflow_dispatch")
+        )
         return (
             run["path"] == workflow
-            and run["event"] == "workflow_dispatch"
-            and run["head_branch"] == "main"
+            and run["event"] in allowed_events
+            and run["head_branch"] == branch
             and (run.get("head_repository") or {}).get("full_name", "").casefold()
             == self.repo.casefold()
             and run["conclusion"] == "success"
@@ -138,6 +154,8 @@ def public_report_root_for(public_root: str, run_id: str, *, report_layout: str 
     if report_layout not in REPORT_LAYOUTS:
         raise ValueError(f"Unsupported report layout: {report_layout!r}")
     root = public_root.rstrip("/")
+    if not root:
+        return ""
     if report_layout == "shared":
         return root
     return f"{root}/{run_id}"
@@ -147,7 +165,7 @@ def prepare(
     store,
     receipt,
     output,
-    public_root,
+    public_root="",
     *,
     original_workflow=ORIGINAL,
     site_prefix=SITE,
@@ -160,7 +178,10 @@ def prepare(
     )
     run_id = incoming["run_id"]
     revision_one = f"{RESULTS}{run_id}-r1"
-    settings = {"original_workflow": original_workflow, "site_prefix": site_prefix}
+    settings = {
+        "original_workflow": original_workflow or ORIGINAL,
+        "site_prefix": site_prefix or SITE,
+    }
     originals = candidates(store, run_id, list(store.artifacts(revision_one)), **settings)
     if not originals:
         return None  # A receiver can accept receipts for separately published reports.
@@ -225,7 +246,7 @@ def main():
     parser.add_argument("--repo", required=True)
     parser.add_argument("--receipt", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
-    parser.add_argument("--public-root", required=True)
+    parser.add_argument("--public-root", default="")
     parser.add_argument("--original-workflow", default=ORIGINAL)
     parser.add_argument("--site-prefix", default=SITE)
     parser.add_argument("--report-layout", choices=REPORT_LAYOUTS, default="per-run")

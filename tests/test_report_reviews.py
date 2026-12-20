@@ -179,8 +179,30 @@ def test_wrong_run_or_duplicate_or_altered_receipt_does_not_write_report(saved, 
     assert not out.exists()
 
 
+@pytest.mark.parametrize("kind", ["run", "print"])
+def test_accepts_relative_run_or_print_url(saved, tmp_path, kind):
+    old = verify_run(saved)
+    out = tmp_path / f"relative-{kind}"
+    relative = f"{kind}/{old.id}/"
+    compose(saved, out, public_run_url=relative, submission_workflow=WORKFLOW_URL)
+    assert json.loads((out / "evaluators/ai-agent/output/offer.json").read_text()) == {
+        "run_url": relative
+    }
+
+
 @pytest.mark.parametrize(
-    "url", ["https://abc.test/run/other/", "http://abc.test/", "https://abc.test/private?token=1"]
+    "url",
+    [
+        "https://abc.test/run/other/",
+        "http://abc.test/",
+        "https://abc.test/private?token=1",
+        "run/other/",
+        "../run/01a27775-6e83-7439-85ef-38b866ac833a/",
+        "/run/01a27775-6e83-7439-85ef-38b866ac833a/",
+        "//evil.test/run/01a27775-6e83-7439-85ef-38b866ac833a/",
+        "run/01a27775-6e83-7439-85ef-38b866ac833a/?token=1",
+        "run/01a27775-6e83-7439-85ef-38b866ac833a/#frag",
+    ],
 )
 def test_refuses_mismatched_or_unshareable_handoff(saved, tmp_path, url):
     with pytest.raises(ValueError, match="shareable HTTPS"):

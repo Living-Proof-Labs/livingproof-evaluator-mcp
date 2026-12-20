@@ -68,3 +68,25 @@ assert.match(mismatch.reason, /does not match the saved run/);
 assert.match(offeredPrompt(`${root}compare/`, offered, { details: true }).reason, /Select a run/);
 assert.match(offeredPrompt(`${root}compare/#run=${run}`, undefined, { details: true }).reason, /has no review link/);
 assert.match(offeredPrompt(`${root}compare/#run=${run}`, offered, { details: true, failRead: true }).reason, /could not read/);
+
+// Relative run/<run_id>/ links resolve against the hosting page URL on custom
+// domains, *.github.io/<repo>/, and /pr/<n>/ preview paths.
+const relativeOffer = `run/${run}/`;
+const hosts = [
+  "https://docs.example.test/robot-reports/reports/history/",
+  "https://owner.github.io/robot-reports/",
+  "https://docs.example.test/livingproof-evaluator-mcp/pr/111/system-test/",
+];
+for (const host of hosts) {
+  const expectedRelative = `Help me evaluate this robot run: ${host}run/${run}/`;
+  assert.equal(offeredPrompt(host, relativeOffer), expectedRelative);
+  assert.equal(offeredPrompt(`${host}#run=${run}`, relativeOffer), expectedRelative);
+  assert.equal(offeredPrompt(`${host}index.html#run=${run}`, relativeOffer), expectedRelative);
+  assert.equal(offeredPrompt(`${host}#run=${other}`, relativeOffer), undefined);
+  assert.equal(offeredPrompt(`${host}#run=${run}`, `../other/run/${run}/`), undefined);
+  assert.equal(offeredPrompt(`${host}#run=${run}`, `//evil.example/run/${run}/`), undefined);
+  assert.equal(offeredPrompt(`${host}#run=${run}`, ""), undefined);
+  assert.equal(offeredPrompt(`${host}#run=${run}`, "   "), undefined);
+}
+assert.equal(offeredPrompt(`http://localhost:8000/#run=${run}`, relativeOffer), undefined);
+assert.equal(offeredPrompt(`file:///tmp/report/index.html#run=${run}`, relativeOffer), undefined);

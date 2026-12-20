@@ -54,6 +54,10 @@ def _review_guide(workflow_url):
 def _public_url(url: str | None, run_id: str) -> str | None:
     if url is None:
         return None
+    if any(c.isspace() or c == "\\" for c in url):
+        raise ValueError("Use an explicitly shareable HTTPS run or printable URL for this run.")
+    if url in (f"run/{run_id}/", f"print/{run_id}/"):
+        return url
     parsed = urlsplit(url)
     if (
         parsed.scheme != "https"
@@ -62,7 +66,6 @@ def _public_url(url: str | None, run_id: str) -> str | None:
         or parsed.password is not None
         or parsed.query
         or parsed.fragment
-        or any(c.isspace() or c == "\\" for c in url)
         or not parsed.path.endswith((f"/run/{run_id}/", f"/print/{run_id}/"))
     ):
         raise ValueError("Use an explicitly shareable HTTPS run or printable URL for this run.")
