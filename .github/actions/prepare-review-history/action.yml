@@ -25,6 +25,18 @@ inputs:
       publishing only this run.
     required: false
     default: ""
+  current-results:
+    description: >-
+      Optional saved Results directory that this workflow run just saved. It is
+      merged into the completed default-branch history, which cannot list this
+      run yet because the workflow is still in progress, and wins when a run ID
+      appears in both. When no default-branch history exists yet, it is used
+      alone, so a new repository's first default-branch push succeeds. The
+      directory is never changed. A path that does not exist or holds no saved
+      runs fails the step. When given, fallback-results is not used. Leave it
+      empty when republishing after a review, so a missing history fails.
+    required: false
+    default: ""
   repo:
     description: GitHub repository (owner/name) owning the saved Results.
     required: false
@@ -80,7 +92,10 @@ outputs:
     description: Number of runs in the review-ready history.
     value: ${{ steps.package.outputs.runs || steps.image.outputs.runs }}
   source:
-    description: "'default-branch-history', or 'fallback-results' when the fallback was used."
+    description: >-
+      'default-branch-history', 'current-results' when current-results was used
+      alone because no default-branch history exists yet, or 'fallback-results'
+      when the fallback was used.
     value: ${{ steps.package.outputs.source || steps.image.outputs.source }}
 runs:
   using: composite
@@ -96,6 +111,7 @@ runs:
         GH_TOKEN: ${{ inputs.github-token }}
         OUTPUT_DIR: ${{ inputs.output }}
         FALLBACK_RESULTS: ${{ inputs.fallback-results }}
+        CURRENT_RESULTS: ${{ inputs.current-results }}
         REPO: ${{ inputs.repo }}
         HISTORY_WORKFLOW: ${{ inputs.history-workflow }}
         RESULTS_PREFIX: ${{ inputs.results-prefix }}
@@ -119,6 +135,17 @@ runs:
             MOUNTS+=(-v "$FALLBACK_PARENT:$FALLBACK_PARENT:ro")
           fi
         fi
+        if [[ -n "$CURRENT_RESULTS" && -d "$CURRENT_RESULTS" ]]; then
+          CURRENT_RESULTS="$(cd "$CURRENT_RESULTS" && pwd)"
+          CURRENT_PARENT="$(cd "$(dirname "$CURRENT_RESULTS")" && pwd)"
+          if [[ "$CURRENT_PARENT" != "$OUTPUT_PARENT" ]]; then
+            MOUNTS+=(-v "$CURRENT_PARENT:$CURRENT_PARENT:ro")
+          fi
+        fi
+        CURRENT_ARGS=()
+        if [[ -n "$CURRENT_RESULTS" ]]; then
+          CURRENT_ARGS=(--current-results "$CURRENT_RESULTS")
+        fi
         COMMAND_PARENT="$(cd "$(dirname "$GITHUB_OUTPUT")" && pwd)"
         MOUNTS+=(-v "$COMMAND_PARENT:$COMMAND_PARENT")
         GH_BIN="$(command -v gh)"
@@ -129,6 +156,7 @@ runs:
           --repo "$REPO" \
           --output "$OUTPUT_DIR" \
           --fallback-results "$FALLBACK_RESULTS" \
+          "${CURRENT_ARGS[@]}" \
           --history-workflow "$HISTORY_WORKFLOW" \
           --results-prefix "$RESULTS_PREFIX" \
           --limit "$LIMIT" \
@@ -145,6 +173,7 @@ runs:
         GH_TOKEN: ${{ inputs.github-token }}
         OUTPUT_DIR: ${{ inputs.output }}
         FALLBACK_RESULTS: ${{ inputs.fallback-results }}
+        CURRENT_RESULTS: ${{ inputs.current-results }}
         REPO: ${{ inputs.repo }}
         HISTORY_WORKFLOW: ${{ inputs.history-workflow }}
         RESULTS_PREFIX: ${{ inputs.results-prefix }}
@@ -166,6 +195,7 @@ runs:
         --submission-workflow "$SUBMISSION_WORKFLOW"
         --original-workflow "$ORIGINAL_WORKFLOW"
         --site-prefix "$SITE_PREFIX"
+        ${CURRENT_RESULTS:+--current-results "$CURRENT_RESULTS"}
     - name: Upload the review-ready history
       if: inputs.artifact-name != ''
       uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

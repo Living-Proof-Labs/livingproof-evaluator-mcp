@@ -177,16 +177,19 @@ to collide with. The same step works in the `verify-and-report` job and in a
 job that republishes the history after a review:
 
 ```yaml
-      # verify-and-report: allow this run's Results only on a pull request,
-      # before the workflow has saved default-branch history.
+      # verify-and-report: merge the Results this run just saved, which the
+      # default-branch history cannot list yet because this workflow is still
+      # running. On a pull request, also allow them as the fallback.
       - name: Prepare the review-ready history
         uses: Living-Proof-Labs/livingproof-evaluator-mcp/.github/actions/prepare-review-history@<commit-sha>
         with:
           output: ${{ runner.temp }}/livingproof-review-history
+          current-results: ${{ runner.temp }}/livingproof-results
           fallback-results: ${{ github.event_name == 'pull_request' && format('{0}/livingproof-results', runner.temp) || '' }}
           image: ${{ env.RUNTIME }}
 
-      # republish after a review: no fallback, so a missing history fails.
+      # republish after a review: no current-results and no fallback, so a
+      # missing history fails.
       - name: Prepare the review-ready history
         uses: Living-Proof-Labs/livingproof-evaluator-mcp/.github/actions/prepare-review-history@<commit-sha>
         with:
@@ -209,7 +212,29 @@ it. Otherwise the step fails. A `fallback-results` path that does not exist or
 holds no saved runs counts as no fallback. Pass `fallback-results` only on pull
 requests, and leave it empty on default-branch pushes and when republishing
 after a review, so a missing history fails instead of publishing only this
-run. Load failures other than a missing history always fail the step. That
+run.
+
+`current-results` is the saved Results directory that the calling workflow run
+just saved. The default-branch history cannot include that run yet, because
+only Results saved by producer runs that completed successfully are eligible
+and the calling workflow is still running. When `current-results` is given,
+its runs are merged into the completed default-branch history, and a run ID
+that appears in both comes from `current-results`. The merged history is then
+capped to the newest `limit` runs, including the current run, and the index is
+rebuilt before accepted revisions are overlaid and offers are attached. When
+no default-branch history exists yet, for example on a new repository's first
+default-branch push, `current-results` alone is published, and `source` is
+`current-results`. The `current-results` directory itself is never changed. A
+`current-results` path that does not exist or holds no saved runs fails the
+step. Pass `current-results` in `verify-and-report` after saving this run's
+Results, and leave it empty when republishing after a review, so a missing
+history still fails. `fallback-results` differs from `current-results`: it is
+used only when no default-branch history exists, and it is never merged into
+an existing history. When `current-results` is given, `fallback-results` is
+not used, because `current-results` already covers a missing history. Passing
+only `fallback-results`, or neither input, keeps the earlier behavior.
+
+Load failures other than a missing history always fail the step. That
 includes an HTTP or network error, and a download failure for an artifact that
 GitHub listed, such as an HTTP 404 on that artifact's download. The Action then
 overlays
@@ -217,7 +242,9 @@ the latest trusted stacked review revision of each run, attaches the `ai-agent`
 offer to every run, and writes the static `run/<run id>/index.html` pages.
 Without `public-report-root`, it fails unless every offer links to the relative
 `run/<run id>/` page. It sets the `runs` output (the number of runs) and the
-`source` output (`default-branch-history` or `fallback-results`). Pass
+`source` output (`default-branch-history`, `current-results` when
+`current-results` was published alone because no default-branch history exists
+yet, or `fallback-results`). Pass
 `artifact-name` to upload the history under a name you choose. Omit `image` to
 run the pinned Action commit's package instead of a container image.
 

@@ -621,3 +621,398 @@ def test_producer_filter_leaves_other_listings_unchanged():
 
     payload = {"artifacts": [{"id": 1}]}
     assert _successful_producers_only(lambda url, token: payload)("u", "t") is payload
+
+
+GOLDEN_ID = "0193a8f0-0000-7000-8000-000000000018"
+
+
+def _tree_digest(root: Path) -> dict[str, str]:
+    return {
+        str(p.relative_to(root)): sha256(p.read_bytes()).hexdigest()
+        for p in sorted(root.rglob("*"))
+        if p.is_file()
+    }
+
+
+def _current_results(root: Path, *, golden: bool = False, golden_trial: str | None = None) -> Path:
+    """This run's saved Results: the golden run and/or one newly written run."""
+    if golden or golden_trial is not None:
+        results = copy_golden(root)
+        if golden_trial is not None:
+            run_json = results / "runs" / GOLDEN_ID / "run.json"
+            data = json.loads(run_json.read_text(encoding="utf-8"))
+            data["trial"]["name"] = golden_trial
+            run_json.write_text(json.dumps(data), encoding="utf-8")
+            verify_run(results / "runs" / GOLDEN_ID)
+    else:
+        results = root
+        (results / "runs").mkdir(parents=True)
+    if not golden:
+        folder = root.parent / f"{root.name}-new"
+        writer = RunWriter(folder)
+        writer.add_evaluator("current-run", title="Current run", version="1.0.0", verdict="PASS")
+        writer.finish(trial="current-run", verdict="PASS")
+        save_run(results, folder)
+    rebuild_index(results)
+    return results
+
+
+def _trial_name(output: Path, run_id: str) -> str:
+    return json.loads((output / "runs" / run_id / "run.json").read_text(encoding="utf-8"))["trial"][
+        "name"
+    ]
+
+
+def test_current_results_merge_into_completed_default_branch_history(tmp_path):
+    history, history_ids = _multi_run_results(tmp_path / "history-results", 2)
+    current = _current_results(tmp_path / "current")
+    before = _tree_digest(current)
+    current_ids = _published_runs(current)
+    assert not set(current_ids) & set(history_ids)
+    output = tmp_path / "ready"
+
+    prepared, source = _prepare(output, _Loader(history), current_results=current)
+
+    expected = sorted(history_ids + current_ids)
+    assert source == DEFAULT_BRANCH_HISTORY
+    assert sorted(prepared) == expected
+    assert _published_runs(output) == expected
+    assert _tree_digest(current) == before
+    assert relative_offer_problems(output, expected) == []
+    for run_id in expected:
+        assert _offer_url(output, run_id) == f"run/{run_id}/"
+    index = json.loads((output / "index.json").read_text(encoding="utf-8"))
+    assert sorted(entry["id"] for entry in index["runs"]) == expected
+
+
+def test_current_results_win_on_a_run_id_also_in_the_history(tmp_path):
+    history, history_ids = _multi_run_results(tmp_path / "history-results", 1)
+    assert _trial_name(history, GOLDEN_ID) == "walk-hallway"
+    current = _current_results(tmp_path / "current", golden=True, golden_trial="current-copy")
+    output = tmp_path / "ready"
+
+    prepared, _ = _prepare(output, _Loader(history), current_results=current)
+
+    assert sorted(prepared) == history_ids
+    assert _trial_name(output, GOLDEN_ID) == "current-copy"
+
+
+@pytest.mark.parametrize("limit", [1, 2, 3])
+def test_merged_current_results_are_capped_to_the_newest_limit_runs(tmp_path, limit):
+    history, history_ids = _staged_like_adapter(tmp_path / "history-results", 4, 20)
+    current = _current_results(tmp_path / "current")
+    current_ids = _published_runs(current)
+    newest_current = current_ids[-1]
+    output = tmp_path / "ready"
+
+    prepared, _ = _prepare(output, _Loader(history), current_results=current, limit=limit)
+
+    merged = sorted(set(history_ids) | set(current_ids))
+    assert sorted(prepared) == merged[-limit:]
+    assert _published_runs(output) == merged[-limit:]
+    if limit >= 2:
+        assert newest_current in prepared
+
+
+def test_merged_current_results_drop_the_staged_extra_history_run(tmp_path):
+    history, history_ids = _staged_like_adapter(tmp_path / "history-results", 2, 2)
+    assert len(history_ids) == 3
+    current = _current_results(tmp_path / "current")
+    output = tmp_path / "ready"
+
+    prepared, _ = _prepare(output, _Loader(history), current_results=current, limit=20)
+
+    assert history_ids[0] not in prepared
+    assert sorted(prepared) == sorted(history_ids[1:] + _published_runs(current))
+
+
+def test_accepted_review_revision_is_overlaid_on_merged_current_results(tmp_path):
+    history, ids = _multi_run_results(tmp_path / "history-results", 1)
+    run_id = ids[0]
+    saved = history / "runs" / run_id
+    receipt = tmp_path / "receipt"
+    _make_receipt(receipt, saved, "req-current-1", "FAIL", "Reviewed and failed.")
+    rev2 = tmp_path / "rev2-results"
+    compose(
+        saved,
+        rev2 / "runs" / run_id,
+        [receipt],
+        revision=2,
+        public_run_url=f"run/{run_id}/",
+        submission_workflow=SUBMISSION_WORKFLOW,
+    )
+    rebuild_index(rev2)
+    site = tmp_path / "site"
+    site.mkdir()
+    store = _FakeStore(
+        [
+            {
+                "id": 301,
+                "name": f"livingproof-results-{run_id}-r2",
+                "workflow_run": {"id": 31},
+                "expired": False,
+            },
+            {
+                "id": 302,
+                "name": f"{SITE}{run_id}-r2",
+                "workflow_run": {"id": 31},
+                "expired": False,
+            },
+        ],
+        {301: rev2, 302: site},
+        {31: ".github/workflows/submit-review.yml"},
+    )
+    current = _current_results(tmp_path / "current")
+    output = tmp_path / "ready"
+
+    prepared, _ = _prepare(output, _Loader(history), current_results=current, store=store)
+
+    assert sorted(prepared) == sorted(ids + _published_runs(current))
+    reviewed = verify_run(output / "runs" / run_id).manifest
+    assert reviewed["revision"] == 2
+    assert any(e["id"].startswith("human-review-") for e in reviewed["evaluators"])
+    assert relative_offer_problems(output, prepared) == []
+
+
+@pytest.mark.parametrize(
+    "loader_factory",
+    [
+        lambda: _Loader(error=FileNotFoundError("no default-branch artifacts")),
+        lambda: _Loader(),
+    ],
+    ids=["missing-history", "history-without-runs"],
+)
+def test_current_results_alone_succeed_when_no_default_branch_history_exists(
+    tmp_path, loader_factory
+):
+    from livingproof_evaluator_mcp.review_history import CURRENT_RESULTS
+
+    current = _current_results(tmp_path / "current")
+    before = _tree_digest(current)
+    output = tmp_path / "ready"
+
+    prepared, source = _prepare(output, loader_factory(), current_results=current)
+
+    assert source == CURRENT_RESULTS
+    assert sorted(prepared) == _published_runs(current)
+    assert _published_runs(output) == _published_runs(current)
+    assert _tree_digest(current) == before
+    assert relative_offer_problems(output, prepared) == []
+
+
+def test_current_results_alone_are_capped_to_the_limit(tmp_path):
+    current, ids = _multi_run_results(tmp_path / "current", 2)
+    output = tmp_path / "ready"
+
+    prepared, _ = _prepare(
+        output, _Loader(error=FileNotFoundError("none")), current_results=current, limit=2
+    )
+
+    assert sorted(prepared) == ids[-2:]
+    assert _published_runs(current) == ids
+
+
+def test_current_results_replace_the_fallback_when_history_is_missing(tmp_path):
+    from livingproof_evaluator_mcp.review_history import CURRENT_RESULTS
+
+    current = _current_results(tmp_path / "current")
+    fallback = _current_results(tmp_path / "fallback", golden=True)
+    output = tmp_path / "ready"
+
+    prepared, source = _prepare(
+        output,
+        _Loader(error=FileNotFoundError("none")),
+        current_results=current,
+        fallback_results=fallback,
+    )
+
+    assert source == CURRENT_RESULTS
+    assert sorted(prepared) == _published_runs(current)
+
+
+def test_artifact_download_404_fails_even_with_current_results(tmp_path):
+    from livingproof_evaluator_mcp.review_history import HistoryDownloadError
+
+    current = _current_results(tmp_path / "current")
+    with pytest.raises(HistoryDownloadError):
+        _prepare(
+            tmp_path / "ready",
+            _Loader(error=HistoryDownloadError("artifact zip HTTP 404")),
+            current_results=current,
+        )
+    assert not (tmp_path / "ready").exists()
+
+
+@pytest.mark.parametrize("error", [PermissionError("HTTP 403"), _StoreUnavailable("HTTP 500")])
+def test_other_history_load_failures_are_not_hidden_by_current_results(tmp_path, error):
+    current = _current_results(tmp_path / "current")
+    with pytest.raises(type(error)):
+        _prepare(tmp_path / "ready", _Loader(error=error), current_results=current)
+    assert not (tmp_path / "ready").exists()
+
+
+def test_omitted_current_results_still_fail_without_default_branch_history(tmp_path):
+    with pytest.raises(ReviewHistoryError):
+        _prepare(tmp_path / "ready", _Loader(error=FileNotFoundError("none")), current_results=None)
+    assert not (tmp_path / "ready").exists()
+
+
+def test_fallback_results_stay_a_fallback_only_when_current_results_are_omitted(tmp_path):
+    fallback, ids = _multi_run_results(tmp_path / "this-run", 0)
+    history, history_ids = _multi_run_results(tmp_path / "history-results", 1)
+
+    prepared, source = _prepare(
+        tmp_path / "ready-missing",
+        _Loader(error=FileNotFoundError("none")),
+        fallback_results=fallback,
+    )
+    assert (sorted(prepared), source) == (ids, FALLBACK_RESULTS)
+
+    prepared, source = _prepare(
+        tmp_path / "ready-history", _Loader(history), fallback_results=fallback
+    )
+    assert (sorted(prepared), source) == (history_ids, DEFAULT_BRANCH_HISTORY)
+
+
+def _empty_dir(root: Path) -> Path:
+    root.mkdir()
+    return root
+
+
+def _runs_dir_without_runs(root: Path) -> Path:
+    (root / "runs").mkdir(parents=True)
+    return root
+
+
+@pytest.mark.parametrize(
+    "make",
+    [lambda root: root, _empty_dir, _runs_dir_without_runs],
+    ids=["missing-path", "empty-directory", "no-saved-runs"],
+)
+@pytest.mark.parametrize("history", ["present", "missing"])
+def test_missing_or_empty_current_results_fail_cleanly(tmp_path, make, history):
+    current = make(tmp_path / "current")
+    loader = (
+        _Loader(_multi_run_results(tmp_path / "history-results", 1)[0])
+        if history == "present"
+        else _Loader(error=FileNotFoundError("none"))
+    )
+    fallback, _ = _multi_run_results(tmp_path / "this-run", 0)
+
+    with pytest.raises(ReviewHistoryError, match="current-results"):
+        _prepare(tmp_path / "ready", loader, current_results=current, fallback_results=fallback)
+    assert not (tmp_path / "ready").exists()
+
+
+_HISTORY = "import shutil\nfrom pathlib import Path\nHISTORY = Path(HIST)\ndef _load(repo, output, **k):\n    shutil.copytree(HISTORY, output)\nrh._load_default_branch_history = _load\nrh.Store = lambda repo: type('S', (), {'artifacts': lambda self, name=None: iter(())})()\ndef _fake_assembler(staged, output):\n    output.mkdir(parents=True)\n    shutil.copytree(staged / 'runs', output / 'runs')\nrh._default_assembler = _fake_assembler\nrh._verify_installed_view = lambda output: None\n"
+
+
+def _module(tmp_path, stub, *args, github_output=None):
+    env = dict(os.environ)
+    if github_output is not None:
+        env["GITHUB_OUTPUT"] = str(github_output)
+    return subprocess.run(
+        [sys.executable, "-c", _stub_loader_script(stub), "--repo", REPO, *args],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+    )
+
+
+def test_module_prepare_ready_merges_current_results_with_history(tmp_path):
+    history, history_ids = _multi_run_results(tmp_path / "history-results", 1)
+    current = _current_results(tmp_path / "current")
+    github_output = tmp_path / "github-output"
+    github_output.touch()
+    output = tmp_path / "ready"
+
+    result = _module(
+        tmp_path,
+        f"HIST = {str(history)!r}\n" + _HISTORY,
+        "--output",
+        str(output),
+        "--current-results",
+        str(current),
+        "--submission-workflow",
+        SUBMISSION_WORKFLOW,
+        github_output=github_output,
+    )
+
+    expected = sorted(history_ids + _published_runs(current))
+    assert result.returncode == 0, result.stderr
+    assert github_output.read_text(encoding="utf-8") == (
+        f"runs={len(expected)}\nsource=default-branch-history\n"
+    )
+    assert _published_runs(output) == expected
+
+
+def test_module_prepare_ready_uses_current_results_alone_without_history(tmp_path):
+    current = _current_results(tmp_path / "current")
+    github_output = tmp_path / "github-output"
+    github_output.touch()
+    output = tmp_path / "ready"
+
+    result = _module(
+        tmp_path,
+        _MISSING,
+        "--output",
+        str(output),
+        "--current-results",
+        str(current),
+        "--submission-workflow",
+        SUBMISSION_WORKFLOW,
+        github_output=github_output,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert github_output.read_text(encoding="utf-8") == "runs=1\nsource=current-results\n"
+    assert _published_runs(output) == _published_runs(current)
+
+
+def test_module_prepare_ready_empty_current_results_argument_keeps_strict_behavior(tmp_path):
+    output = tmp_path / "ready"
+    result = _module(tmp_path, _MISSING, "--output", str(output), "--current-results", "")
+    assert result.returncode != 0
+    assert not output.exists()
+
+
+def test_module_prepare_ready_fails_on_download_404_with_current_results(tmp_path):
+    current = _current_results(tmp_path / "current")
+    script = (
+        "def _gone(*a, **k):\n"
+        "    raise rh.HistoryDownloadError('artifact zip HTTP 404')\n"
+        "rh._load_default_branch_history = _gone\n"
+    )
+    result = _module(
+        tmp_path, script, "--output", str(tmp_path / "ready"), "--current-results", str(current)
+    )
+    assert result.returncode != 0
+    assert "could not be downloaded" in result.stderr or "HTTP 404" in result.stderr
+    assert not (tmp_path / "ready").exists()
+
+
+def test_umbrella_cli_prepare_review_ready_history_merges_current_results(tmp_path, monkeypatch):
+    history, history_ids = _multi_run_results(tmp_path / "history-results", 1)
+    current = _current_results(tmp_path / "current")
+    monkeypatch.setattr(review_history, "_load_default_branch_history", _Loader(history))
+    monkeypatch.setattr(review_history, "Store", lambda repo: _FakeStore([], {}, {}))
+    monkeypatch.setattr(review_history, "_default_assembler", _fake_assembler)
+    monkeypatch.setattr(review_history, "_verify_installed_view", lambda output: None)
+    output = tmp_path / "ready"
+    result = CliRunner().invoke(
+        evaluator_mcp,
+        [
+            "prepare-review-ready-history",
+            "--repo",
+            REPO,
+            "--output",
+            str(output),
+            "--current-results",
+            str(current),
+            "--submission-workflow",
+            SUBMISSION_WORKFLOW,
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    assert _published_runs(output) == sorted(history_ids + _published_runs(current))
