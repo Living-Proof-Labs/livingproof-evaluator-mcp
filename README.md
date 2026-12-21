@@ -187,9 +187,12 @@ the GitHub caller separately from the optional, self-reported
 `assisting_client`.
 
 Each accepted request becomes its own result, for example
-**aroller + ChatGPT** and **aroller + Claude**. The exact rationale, Markdown,
-and image bytes stay in linked evaluator files. The original saved Results
-stay byte-identical.
+**aroller + ChatGPT** and **aroller + Claude**. Submitted Markdown and safe
+raster images render inline inside the interactive report (Reporter 5.13.0 or
+later), its printable pages, and the standalone no-JavaScript run page; active
+or unlinked content is omitted safely. The exact rationale, Markdown, and image
+bytes stay linked in their original evaluator files, and the original saved
+Results stay byte-identical.
 
 ## How reviews take part in the run grade
 
