@@ -124,6 +124,14 @@ def prepare_review_history(
         "(for example a pull request in a new repository). Omit to fail instead."
     ),
 )
+@click.option(
+    "--current-results",
+    default="",
+    help=(
+        "Results this workflow run just saved, merged into the completed default-branch "
+        "history (or used alone when no history exists yet). Omit to require the history."
+    ),
+)
 @click.option("--history-workflow", default="verify-and-report.yml")
 @click.option("--results-prefix", default="livingproof-results-")
 @click.option("--limit", default=20, type=click.IntRange(1, 20), show_default=True)
@@ -135,6 +143,7 @@ def prepare_review_ready_history_command(
     repo,
     output,
     fallback_results,
+    current_results,
     history_workflow,
     results_prefix,
     limit,
@@ -151,6 +160,7 @@ def prepare_review_ready_history_command(
             output,
             repo=repo,
             fallback_results=Path(fallback_results) if fallback_results.strip() else None,
+            current_results=Path(current_results) if current_results.strip() else None,
             history_workflow=history_workflow,
             results_prefix=results_prefix,
             limit=limit,

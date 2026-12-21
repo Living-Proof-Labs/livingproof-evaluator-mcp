@@ -41,7 +41,8 @@ success does not imply that the recorded robot verdict is PASS.
 The `prepare-review-history` composite Action
 (`.github/actions/prepare-review-history`) builds the multi-run report history
 that a consumer workflow publishes for human review. It loads the
-default-branch Results history, overlays accepted review revisions, and
+default-branch Results history, optionally merges the Results the calling run
+just saved (`current-results`), overlays accepted review revisions, and
 attaches the AI Agent offer to every run with relative `run/<run id>/` links.
 It works for one run or many, up to 20. Consumer workflows call it with one
 `uses:` step. See

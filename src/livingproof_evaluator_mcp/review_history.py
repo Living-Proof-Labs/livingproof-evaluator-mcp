@@ -192,6 +192,7 @@ DEFAULT_HISTORY_LIMIT = 20
 MAX_HISTORY_LIMIT = 20
 DEFAULT_BRANCH_HISTORY = "default-branch-history"
 FALLBACK_RESULTS = "fallback-results"
+CURRENT_RESULTS = "current-results"
 
 HistoryLoader = Callable[..., object]
 
@@ -304,11 +305,46 @@ def _saved_runs(results_dir: Path) -> list[str]:
     return list(run_ids(results_dir))
 
 
+def _current_runs(current_results: Path) -> list[str]:
+    """Return the run IDs saved in the caller's current Results, or fail clearly."""
+    runs_dir = current_results / "runs"
+    ids = (
+        sorted(entry.name for entry in runs_dir.iterdir() if (entry / "run.json").is_file())
+        if runs_dir.is_dir()
+        else []
+    )
+    if not ids:
+        raise ReviewHistoryError(
+            f"current-results {str(current_results)!r} does not exist or holds no saved runs."
+        )
+    return ids
+
+
+def _merge_current_results(
+    current_results: Path, current_ids: Sequence[str], history: Path | None, work: Path
+) -> Path:
+    """Copy history and the current Results into a new store; current runs win on collision.
+
+    Neither the caller's ``current_results`` nor the downloaded history is changed.
+    """
+    merged = work / "merged-results"
+    (merged / "runs").mkdir(parents=True)
+    if history is not None:
+        for run_id in _saved_runs(history):
+            if run_id not in current_ids:
+                shutil.copytree(history / "runs" / run_id, merged / "runs" / run_id)
+    for run_id in current_ids:
+        shutil.copytree(current_results / "runs" / run_id, merged / "runs" / run_id)
+    rebuild_index(merged)
+    return merged
+
+
 def select_history_results(
     repo: str,
     work: Path,
     *,
     fallback_results: Path | None = None,
+    current_results: Path | None = None,
     history_workflow: str = HISTORY_WORKFLOW,
     results_prefix: str = RESULTS_PREFIX,
     limit: int = DEFAULT_HISTORY_LIMIT,
@@ -317,12 +353,20 @@ def select_history_results(
     """Load the default-branch Results history, or use the allowed fallback.
 
     Returns the Results directory to publish and its source
-    (``default-branch-history`` or ``fallback-results``). Only a missing history
-    (no saved default-branch runs of the workflow, or no such workflow yet) allows
-    the fallback; any other load failure is raised.
+    (``default-branch-history``, ``current-results``, or ``fallback-results``). Only a
+    missing history (no saved default-branch runs of the workflow, or no such workflow
+    yet) allows the fallback or, with ``current_results``, the current Results alone;
+    any other load failure is raised.
+
+    With ``current_results`` (the Results this workflow run just saved, which the
+    history cannot list yet because its producer run is still in progress), the
+    current runs are merged into the loaded history, winning on a repeated run ID.
+    ``fallback_results`` is then not used, because the current Results already cover
+    a missing history.
     """
     if not 1 <= limit <= MAX_HISTORY_LIMIT:
         raise ReviewHistoryError(f"History limit must be between 1 and {MAX_HISTORY_LIMIT}.")
+    current_ids = _current_runs(current_results) if current_results is not None else []
     load = loader or _load_default_branch_history
     loaded = work / "history-results"
     missing: Exception | None = None
@@ -332,8 +376,16 @@ def select_history_results(
         missing = exc
     if missing is None and _saved_runs(loaded):
         _keep_indexed_runs(loaded)
-        _cap_runs(loaded, limit)
-        return loaded, DEFAULT_BRANCH_HISTORY
+        if current_results is None:
+            _cap_runs(loaded, limit)
+            return loaded, DEFAULT_BRANCH_HISTORY
+        merged = _merge_current_results(current_results, current_ids, loaded, work)
+        _cap_runs(merged, limit)
+        return merged, DEFAULT_BRANCH_HISTORY
+    if current_results is not None:
+        only_current = _merge_current_results(current_results, current_ids, None, work)
+        _cap_runs(only_current, limit)
+        return only_current, CURRENT_RESULTS
     if fallback_results is not None and _saved_runs(fallback_results):
         if len(_saved_runs(fallback_results)) > limit:
             capped = work / "fallback-results"
@@ -372,6 +424,7 @@ def prepare_review_ready_history(
     *,
     repo: str,
     fallback_results: Path | None = None,
+    current_results: Path | None = None,
     history_workflow: str = HISTORY_WORKFLOW,
     results_prefix: str = RESULTS_PREFIX,
     limit: int = DEFAULT_HISTORY_LIMIT,
@@ -389,10 +442,12 @@ def prepare_review_ready_history(
 
     Loads the default-branch Results history of ``history_workflow`` (up to
     ``limit`` runs), falling back to ``fallback_results`` only when that history
-    does not exist yet and the caller supplied it. Overlays accepted review
-    revisions, attaches the AI Agent offer to every run, and, without
-    ``public_report_root``, fails unless every offer is a relative ``run/<id>/``
-    link with its static run page.
+    does not exist yet and the caller supplied it. With ``current_results``, the
+    Results this run just saved are merged into that history (or used alone when
+    no history exists yet) without changing the caller's directory. Overlays
+    accepted review revisions, attaches the AI Agent offer to every run, and,
+    without ``public_report_root``, fails unless every offer is a relative
+    ``run/<id>/`` link with its static run page.
     """
     if output.exists():
         raise ReviewHistoryError("Use a new output directory for the review-ready history.")
@@ -401,6 +456,7 @@ def prepare_review_ready_history(
             repo,
             Path(directory),
             fallback_results=fallback_results,
+            current_results=current_results,
             history_workflow=history_workflow,
             results_prefix=results_prefix,
             limit=limit,
@@ -438,6 +494,7 @@ def prepare_ready_main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--repo", required=True)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--fallback-results", default="")
+    parser.add_argument("--current-results", default="")
     parser.add_argument("--history-workflow", default=HISTORY_WORKFLOW)
     parser.add_argument("--results-prefix", default=RESULTS_PREFIX)
     parser.add_argument("--limit", type=int, default=DEFAULT_HISTORY_LIMIT)
@@ -447,11 +504,13 @@ def prepare_ready_main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--site-prefix", default=SITE)
     args = parser.parse_args(argv)
     fallback = Path(args.fallback_results) if args.fallback_results.strip() else None
+    current = Path(args.current_results) if args.current_results.strip() else None
     try:
         ids, source = prepare_review_ready_history(
             args.output,
             repo=args.repo,
             fallback_results=fallback,
+            current_results=current,
             history_workflow=args.history_workflow,
             results_prefix=args.results_prefix,
             limit=args.limit,

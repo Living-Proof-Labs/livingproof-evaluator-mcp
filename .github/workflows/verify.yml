@@ -55,6 +55,84 @@ jobs:
           assert ids and os.environ['SMOKE_RUNS'] == str(len(ids)), os.environ['SMOKE_RUNS'];
           assert os.environ['SMOKE_SOURCE'] in ('default-branch-history', 'fallback-results');
           assert relative_offer_problems(out, ids) == []"
+      - name: Stage this run's Results for the current-results Action smoke tests
+        run: >-
+          uv run --locked --no-sync --no-python-downloads python -c
+          "from pathlib import Path; from livingproof_results import RunWriter, save_run;
+          w = RunWriter('$RUNNER_TEMP/current-results-smoke-run');
+          w.add_evaluator('current-results-smoke', title='Current run', version='1.0.0', verdict='PASS');
+          w.finish(trial='current-results-smoke', verdict='PASS');
+          save_run(Path('$RUNNER_TEMP/current-results-smoke'), Path('$RUNNER_TEMP/current-results-smoke-run'))"
+      - name: Run the prepare-review-history Action with current-results on default-branch history
+        id: current-results-smoke
+        uses: ./.github/actions/prepare-review-history
+        with:
+          output: ${{ runner.temp }}/current-results-smoke-merged
+          current-results: ${{ runner.temp }}/current-results-smoke
+      - name: Check that current-results is merged into the default-branch history
+        env:
+          SMOKE_RUNS: ${{ steps.current-results-smoke.outputs.runs }}
+          SMOKE_SOURCE: ${{ steps.current-results-smoke.outputs.source }}
+          SMOKE_OUTPUT: ${{ runner.temp }}/current-results-smoke-merged
+          SMOKE_CURRENT: ${{ runner.temp }}/current-results-smoke
+          SMOKE_BASELINE: ${{ runner.temp }}/prepare-review-history-smoke
+          SMOKE_BASELINE_SOURCE: ${{ steps.review-history-smoke.outputs.source }}
+        run: >-
+          uv run --locked --no-sync --no-python-downloads python -c
+          "import os;
+          from pathlib import Path;
+          from livingproof_evaluator_mcp.review_history import relative_offer_problems;
+          out = Path(os.environ['SMOKE_OUTPUT']);
+          ids = sorted(p.name for p in (out / 'runs').iterdir());
+          current = sorted(p.name for p in (Path(os.environ['SMOKE_CURRENT']) / 'runs').iterdir());
+          baseline = sorted(p.name for p in (Path(os.environ['SMOKE_BASELINE']) / 'runs').iterdir());
+          assert (out / 'index.html').is_file();
+          assert os.environ['SMOKE_RUNS'] == str(len(ids)), os.environ['SMOKE_RUNS'];
+          assert set(current) <= set(ids), (current, ids);
+          expected = 'default-branch-history' if os.environ['SMOKE_BASELINE_SOURCE'] == 'default-branch-history' else 'current-results';
+          assert os.environ['SMOKE_SOURCE'] == expected, os.environ['SMOKE_SOURCE'];
+          kept = [r for r in baseline if r not in current];
+          dropped = [r for r in kept if r not in ids];
+          assert not dropped or (len(ids) == 20 and all(r < min(ids) for r in dropped)), (baseline, ids);"
+      - name: Check that omitting current-results still fails when no history exists
+        env:
+          SMOKE_OUTPUT: ${{ runner.temp }}/current-results-smoke-strict
+          GH_TOKEN: ${{ github.token }}
+          ACTION_SOURCE: ${{ github.workspace }}
+        run: >-
+          if uv run --no-project --python 3.12 --with "${ACTION_SOURCE}[publisher]"
+          python -m livingproof_evaluator_mcp.review_history prepare-ready
+          --repo "$GITHUB_REPOSITORY" --output "$SMOKE_OUTPUT"
+          --history-workflow prepare-review-history-smoke-no-such-workflow.yml;
+          then echo 'expected a missing history without current-results to fail'; exit 1;
+          fi;
+          test ! -e "$SMOKE_OUTPUT"
+      - name: Run the prepare-review-history Action with current-results and no history
+        id: current-results-empty-smoke
+        uses: ./.github/actions/prepare-review-history
+        with:
+          output: ${{ runner.temp }}/current-results-smoke-empty
+          current-results: ${{ runner.temp }}/current-results-smoke
+          history-workflow: prepare-review-history-smoke-no-such-workflow.yml
+      - name: Check that current-results alone succeeds when no history exists
+        env:
+          SMOKE_RUNS: ${{ steps.current-results-empty-smoke.outputs.runs }}
+          SMOKE_SOURCE: ${{ steps.current-results-empty-smoke.outputs.source }}
+          SMOKE_OUTPUT: ${{ runner.temp }}/current-results-smoke-empty
+          SMOKE_CURRENT: ${{ runner.temp }}/current-results-smoke
+        run: >-
+          uv run --locked --no-sync --no-python-downloads python -c
+          "import os;
+          from pathlib import Path;
+          from livingproof_evaluator_mcp.review_history import relative_offer_problems;
+          out = Path(os.environ['SMOKE_OUTPUT']);
+          ids = sorted(p.name for p in (out / 'runs').iterdir());
+          current = sorted(p.name for p in (Path(os.environ['SMOKE_CURRENT']) / 'runs').iterdir());
+          assert (out / 'index.html').is_file();
+          assert ids == current, (ids, current);
+          assert os.environ['SMOKE_RUNS'] == str(len(ids)), os.environ['SMOKE_RUNS'];
+          assert os.environ['SMOKE_SOURCE'] == 'current-results', os.environ['SMOKE_SOURCE'];
+          assert relative_offer_problems(out, ids) == []"
       - name: Run the intake Action command from an isolated install
         # Executes the Action's own receive command with only this package
         # installed (uv run --no-project --python 3.12 --with .), as on a runner.
