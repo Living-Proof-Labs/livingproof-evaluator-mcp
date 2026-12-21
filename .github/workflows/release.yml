@@ -19,7 +19,7 @@ jobs:
     if: >-
       !cancelled() && needs.verify.result == 'success' &&
       github.event_name == 'push' && github.ref == 'refs/heads/main'
-    uses: Living-Proof-Labs/livingproof/.github/workflows/system-test.yml@cc9d084d097770ab0a76b65fd8060ac728486150 # v17.8.3
+    uses: Living-Proof-Labs/livingproof/.github/workflows/system-test.yml@5cac60899ba6abe08dea7a352136e57d2886e4c3 # v17.8.11
     permissions:
       contents: read
       actions: read
@@ -47,7 +47,7 @@ jobs:
       vars.RELEASES_ENABLED != 'false' && needs.verify.result == 'success'
     permissions:
       contents: write
-    uses: Living-Proof-Labs/release-action/.github/workflows/semantic-release.yml@9448184587b3e09e08d151315b994b79f2d7e7fc # v1.5.22
+    uses: Living-Proof-Labs/release-action/.github/workflows/semantic-release.yml@87b56b8005570432c6799842c48a9216651ab8fc # v1.5.24
     with:
       draft-release: true
   package:
@@ -73,7 +73,7 @@ jobs:
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
       - name: Build tagged wheel, source archive and checksums
         id: package
-        uses: Living-Proof-Labs/pypi-action/.github/actions/package-python@a7fd1651c6877fa8d08210cbd6ac92c393e33088 # v1.3.16
+        uses: Living-Proof-Labs/pypi-action/.github/actions/package-python@16e68cd90caf19399d11469606912eb23426d74a # v1.3.19
         with:
           smoke-import: livingproof_evaluator_mcp.cli
       - name: Require the exact release version
@@ -111,7 +111,7 @@ jobs:
         working-directory: dist
         run: sha256sum --strict -c SHA256SUMS
       - name: Attach assets and publish the draft
-        uses: Living-Proof-Labs/release-action/.github/actions/publish-draft-release@9448184587b3e09e08d151315b994b79f2d7e7fc # v1.5.22
+        uses: Living-Proof-Labs/release-action/.github/actions/publish-draft-release@87b56b8005570432c6799842c48a9216651ab8fc # v1.5.24
         with:
           asset-policy: strict
           tag: ${{ needs.release.outputs.git-tag }}
@@ -142,7 +142,7 @@ jobs:
       group: mcp-pypi-queue-${{ github.sha }}
       cancel-in-progress: false
     steps:
-      - uses: Living-Proof-Labs/pypi-action/.github/actions/dispatch-pypi@a7fd1651c6877fa8d08210cbd6ac92c393e33088 # v1.3.16
+      - uses: Living-Proof-Labs/pypi-action/.github/actions/dispatch-pypi@16e68cd90caf19399d11469606912eb23426d74a # v1.3.19
         with:
           tag: ${{ needs.release.outputs.git-tag }}
           source-sha: ${{ github.sha }}
@@ -188,7 +188,7 @@ jobs:
           merge-multiple: true
           path: ${{ runner.temp }}/mcp-system-test
       - id: build
-        uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/build-manual@50c38a6ed991a96ba1c218b19500ea55f9b50e31 # v2.8.0
+        uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/build-manual@cdce4062150763a88dc59ab2452b22dccff50153 # v2.8.3
         env:
           MCP_PREVIEW_REPORT: ${{ steps.system-test-report.outcome == 'success' && format('{0}/mcp-system-test', runner.temp) || '' }}
         with:
@@ -287,7 +287,7 @@ jobs:
           tar -xf "$NAME_READBACK/artifact.tar" -C "$RUNNER_TEMP/release-manual"
           test -f "$RUNNER_TEMP/release-manual/index.html"
       - name: Assemble the release manual with open PR previews
-        uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/publish-pr-previews@50c38a6ed991a96ba1c218b19500ea55f9b50e31 # v2.8.0
+        uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/publish-pr-previews@cdce4062150763a88dc59ab2452b22dccff50153 # v2.8.3
         with:
           main-dir: ${{ runner.temp }}/release-manual
           preview-workflow: manual.yml
@@ -329,6 +329,6 @@ jobs:
       - name: Deploy manual
         if: steps.freshness.outputs.current == 'true'
         id: deployment
-        uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/deploy-pages@50c38a6ed991a96ba1c218b19500ea55f9b50e31 # v2.8.0
+        uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/deploy-pages@cdce4062150763a88dc59ab2452b22dccff50153 # v2.8.3
         with:
           artifact_name: github-pages-with-g1-${{ github.run_attempt }}

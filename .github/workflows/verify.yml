@@ -146,7 +146,7 @@ jobs:
           if-no-files-found: error
   release-candidate:
     if: github.event_name == 'pull_request' && github.base_ref == 'main'
-    uses: Living-Proof-Labs/release-action/.github/workflows/semantic-release-candidate.yml@9448184587b3e09e08d151315b994b79f2d7e7fc # v1.5.22
+    uses: Living-Proof-Labs/release-action/.github/workflows/semantic-release-candidate.yml@87b56b8005570432c6799842c48a9216651ab8fc # v1.5.24
   package-candidate:
     needs: release-candidate
     if: >-
@@ -167,7 +167,7 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
       - name: Build candidate wheel, source archive and checksums
-        uses: Living-Proof-Labs/pypi-action/.github/actions/package-python@a7fd1651c6877fa8d08210cbd6ac92c393e33088 # v1.3.16
+        uses: Living-Proof-Labs/pypi-action/.github/actions/package-python@16e68cd90caf19399d11469606912eb23426d74a # v1.3.19
         with:
           version: ${{ needs.release-candidate.outputs.pep440-version }}
           smoke-import: livingproof_evaluator_mcp.cli
@@ -187,7 +187,7 @@ jobs:
     if: >-
       !cancelled() && needs.package-candidate.result == 'success' &&
       github.event_name == 'pull_request'
-    uses: Living-Proof-Labs/livingproof/.github/workflows/system-test.yml@cc9d084d097770ab0a76b65fd8060ac728486150 # v17.8.3
+    uses: Living-Proof-Labs/livingproof/.github/workflows/system-test.yml@5cac60899ba6abe08dea7a352136e57d2886e4c3 # v17.8.11
     permissions:
       contents: read
       actions: read
@@ -215,7 +215,7 @@ jobs:
     timeout-minutes: 5
     permissions: {}
     steps:
-      - uses: Living-Proof-Labs/release-action/.github/actions/verification-gate@9448184587b3e09e08d151315b994b79f2d7e7fc # v1.5.22
+      - uses: Living-Proof-Labs/release-action/.github/actions/verification-gate@87b56b8005570432c6799842c48a9216651ab8fc # v1.5.24
         with:
           needs: ${{ toJSON(needs) }}
           required-jobs: verify, release-candidate, package-candidate
