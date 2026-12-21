@@ -1,0 +1,50 @@
+Screenshots used by the Living Proof MCP evaluator manual
+=======================================================
+
+All screenshots are 2x (deviceScaleFactor 2) captures of real published
+Living Proof reports, taken in light mode with Google Chrome. Nothing in
+them was staged or edited beyond cropping.
+
+posted-human-agent-review.png
+  Source: G1 MuJoCo hallway run 01a2777f-10a5-7076-8cc2-b312583f9732,
+    revision 2, published at
+    https://docs.livingprooflabs.com/livingproof-evaluator-mcp/reports/g1-hallway/
+  Render: the published revision 2 Results rendered with
+    livingproof-reporter 5.13.0 so the submitted review.md Markdown displays
+    inline in the review card. The evaluator row shows Run Integrity,
+    Scenario, AI Agent, and the keel-agent-lpl + Dot review expanded.
+  Review: PASS, submitted by GitHub account keel-agent-lpl with Dot as the
+    assisting client.
+  SHA-256 of the revision 2 run.json:
+    6b8035bd2b8d8603a89c5ebb0ff1004258c31951bb5befbc8dfed913b20e5e2c
+  SHA-256 of the submitted review.md:
+    601439269baec00af231b987e4c7899edb8e8fc849a7f0c76aecb7f0732289f7
+  SHA-256 of this PNG:
+    72948e7ea31315f2d99927c0188fc64d6275913930823b8041895cdd6e421170
+
+ai-agent-panel.png
+  Source: the interactive system-test report at
+    https://docs.livingprooflabs.com/livingproof-evaluator-mcp/system-test/index.html
+    run 01a29871-a18f-7a94-9059-6b85a91291f4 (livingproof-integration-fixture),
+    captured live with the AI Agent panel expanded.
+  SHA-256 of the system-test run.json:
+    1aa9ca4df141d10d723d711a16ff77d05a02fe5281e5dde33bff3f88b3b683f1
+  SHA-256 of this PNG:
+    8a3cf51c9ac81970863462603a93fe3f61c28af877b656550af031244611396c
+
+review-evaluator-row.png
+  Source: the G1 MuJoCo hallway run history and comparison view at
+    https://docs.livingprooflabs.com/livingproof-evaluator-mcp/reports/g1-hallway/compare/
+    captured live. Each run lists one mark per evaluator: the automated
+    Run Integrity and Scenario checks, the AI Agent offer, and the recorded
+    Human + Agent reviews.
+  SHA-256 of the history index.json:
+    6033123f71bf41b826dc7c59bf626de15d25037fac9cdd2109b9a2ed69256809
+  SHA-256 of run 01a27775-6e83-7439-85ef-38b866ac833a run.json (revision 4):
+    a2fe1a040744a597c897e63baaf749a3d7435426ec2d9cbe448244488035b387
+  SHA-256 of run 01a2777f-10a5-7076-8cc2-b312583f9732 run.json (revision 2):
+    6b8035bd2b8d8603a89c5ebb0ff1004258c31951bb5befbc8dfed913b20e5e2c
+  SHA-256 of run 01a28c35-e928-7a92-9015-67b4d80c29f2 run.json (revision 4):
+    ad30f9c88b0a16ebd9ed9716b711c7516cabfbe8a5b6d2757c029123d06ae360
+  SHA-256 of this PNG:
+    daf4d2eb4cc6dd42b021f0ddd17fcf885ff515c4a109dc169c2dad207809db60

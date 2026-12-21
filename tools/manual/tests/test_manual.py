@@ -108,3 +108,29 @@ def test_installed_report_is_copied_when_supplied() -> None:
 
     expected = digests(Path(preview_dir))
     assert expected and digests(report) == expected
+
+
+def test_customer_screenshots_are_published_and_linked() -> None:
+    static = ROOT / "docs/static"
+    images = (
+        "posted-human-agent-review.png",
+        "ai-agent-panel.png",
+        "review-evaluator-row.png",
+    )
+    for name in (*images, "NOTICE.txt"):
+        assert (static / name).is_file(), name
+        assert (HTML / "static" / name).read_bytes() == (static / name).read_bytes(), name
+    for name in images:
+        assert (static / name).read_bytes().startswith(b"\x89PNG\r\n\x1a\n"), name
+    landing = (HTML / "index.html").read_text()
+    walkthrough = (HTML / "docs/review-a-run.html").read_text()
+    for name in images:
+        assert f'src="static/{name}"' in landing, name
+        assert f'src="../static/{name}"' in walkthrough, name
+    assert 'href="docs/review-a-run.html"' in landing
+    assert 'href="docs/review-dry-run.html"' in landing
+    assert 'href="docs/contribute.html"' in landing
+    assert "reports/g1-hallway/" in landing
+    for page in HTML.rglob("*.html"):
+        for figure in re.findall(r"<figure\b.*?</figure>", page.read_text(), re.DOTALL):
+            assert "style=" not in figure, page
