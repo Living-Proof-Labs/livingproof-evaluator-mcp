@@ -57,7 +57,7 @@ jobs:
           merge-multiple: true
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/mcp-system-test
-      - uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/build-manual@cdce4062150763a88dc59ab2452b22dccff50153 # v2.8.3
+      - uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/build-manual@aa961604590492706f730ac9d0405861f292725c # v2.8.4
         env:
           MCP_PREVIEW_REPORT: ${{ steps.preview-report.outcome == 'success' && format('{0}/mcp-system-test', runner.temp) || '' }}
         with:
