@@ -402,6 +402,7 @@ def test_store_trusted_accepts_push_on_default_branch_for_r1_and_restricts_recei
             "head_branch": "trunk",
             "head_repository": {"full_name": REPO},
             "repository": {"default_branch": "trunk"},
+            "status": "completed",
             "conclusion": "success",
         },
         2: {
@@ -410,6 +411,7 @@ def test_store_trusted_accepts_push_on_default_branch_for_r1_and_restricts_recei
             "head_branch": "trunk",
             "head_repository": {"full_name": REPO},
             "repository": {"default_branch": "trunk"},
+            "status": "completed",
             "conclusion": "success",
         },
         3: {
@@ -418,6 +420,7 @@ def test_store_trusted_accepts_push_on_default_branch_for_r1_and_restricts_recei
             "head_branch": "trunk",
             "head_repository": {"full_name": REPO},
             "repository": {"default_branch": "trunk"},
+            "status": "completed",
             "conclusion": "success",
         },
         4: {
@@ -426,6 +429,7 @@ def test_store_trusted_accepts_push_on_default_branch_for_r1_and_restricts_recei
             "head_branch": "feature",
             "head_repository": {"full_name": REPO},
             "repository": {"default_branch": "trunk"},
+            "status": "completed",
             "conclusion": "success",
         },
         5: {
@@ -434,6 +438,7 @@ def test_store_trusted_accepts_push_on_default_branch_for_r1_and_restricts_recei
             "head_branch": "trunk",
             "head_repository": {"full_name": "Fork/robot-reports"},
             "repository": {"default_branch": "trunk"},
+            "status": "completed",
             "conclusion": "success",
         },
         6: {
@@ -442,6 +447,7 @@ def test_store_trusted_accepts_push_on_default_branch_for_r1_and_restricts_recei
             "head_branch": "trunk",
             "head_repository": {"full_name": REPO},
             "repository": {"default_branch": "trunk"},
+            "status": "completed",
             "conclusion": "failure",
         },
         7: {
@@ -450,6 +456,7 @@ def test_store_trusted_accepts_push_on_default_branch_for_r1_and_restricts_recei
             "head_branch": "trunk",
             "head_repository": {"full_name": REPO},
             "repository": {"default_branch": "trunk"},
+            "status": "completed",
             "conclusion": "success",
         },
         8: {
@@ -457,6 +464,15 @@ def test_store_trusted_accepts_push_on_default_branch_for_r1_and_restricts_recei
             "event": "workflow_dispatch",
             "head_branch": "trunk",
             "head_repository": {"full_name": REPO},
+            "status": "completed",
+            "conclusion": "success",
+        },
+        9: {
+            "path": RECEIVER,
+            "event": "workflow_dispatch",
+            "head_branch": "trunk",
+            "head_repository": {"full_name": REPO},
+            "status": "in_progress",
             "conclusion": "success",
         },
     }
@@ -479,6 +495,7 @@ def test_store_trusted_accepts_push_on_default_branch_for_r1_and_restricts_recei
     assert store.trusted(6, ORIGINAL) is False
     assert store.trusted(7, RECEIVER) is False
     assert store.trusted(8, RECEIVER) is True
+    assert store.trusted(9, RECEIVER) is False
 
 
 def test_prepare_composes_r2_from_push_produced_r1_on_default_branch(tmp_path, monkeypatch):
@@ -504,6 +521,7 @@ def test_prepare_composes_r2_from_push_produced_r1_on_default_branch(tmp_path, m
                     "head_branch": "trunk",
                     "head_repository": {"full_name": REPO},
                     "repository": {"default_branch": "trunk"},
+                    "status": "completed",
                     "conclusion": "success",
                 }
             )
@@ -594,3 +612,21 @@ def test_prepare_review_history_cli_reports_errors_cleanly(tmp_path):
     )
     assert result.exit_code != 0
     assert "No saved runs found" in result.output
+
+
+def test_store_fetch_zip_validates_id_and_returns_raw_bytes(monkeypatch):
+    calls: list[list[str]] = []
+
+    def fake_check_output(cmd):
+        calls.append(cmd)
+        return b"PK\x05\x06"
+
+    monkeypatch.setattr(review_publication.subprocess, "check_output", fake_check_output)
+    store = review_publication.Store(REPO)
+
+    assert store.fetch_zip({"id": 42}) == b"PK\x05\x06"
+    assert calls == [["gh", "api", f"repos/{REPO}/actions/artifacts/42/zip"]]
+
+    for bad_id in (0, -1, True, "42", 42.5):
+        with pytest.raises(ValueError, match="Invalid artifact download ID"):
+            store.fetch_zip({"id": bad_id})

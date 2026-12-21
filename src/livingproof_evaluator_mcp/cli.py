@@ -84,7 +84,11 @@ def compose_review_run(saved_run, output, receipt, public_run_url, submission_wo
 @click.option("--output", required=True, type=click.Path(file_okay=False, path_type=Path))
 @click.option("--public-report-root", default="")
 @click.option("--submission-workflow", default="")
-@click.option("--original-workflow", default=".github/workflows/verify-and-report.yml")
+@click.option(
+    "--original-workflow",
+    default=".github/workflows/verify-and-report.yml",
+    help="Deprecated compatibility option (ignored; only r2+ submit-review.yml runs are overlaid).",
+)
 @click.option("--site-prefix", default="livingproof-report-site-")
 def prepare_review_history(
     repo,
@@ -108,7 +112,7 @@ def prepare_review_history(
             original_workflow=original_workflow,
             site_prefix=site_prefix,
         )
-    except (OSError, ValueError, KeyError) as exc:
+    except (OSError, ValueError, KeyError, RuntimeError) as exc:
         raise click.ClickException(str(exc)) from exc
     click.echo(f"Prepared review-ready history for {len(ids)} run(s) at {output}.")
 
@@ -137,7 +141,14 @@ def prepare_review_history(
 @click.option("--limit", default=20, type=click.IntRange(1, 20), show_default=True)
 @click.option("--public-report-root", default="")
 @click.option("--submission-workflow", default="")
-@click.option("--original-workflow", default=".github/workflows/verify-and-report.yml")
+@click.option(
+    "--original-workflow",
+    default=".github/workflows/verify-and-report.yml",
+    help=(
+        "Deprecated compatibility option (ignored; --history-workflow selects r1 "
+        "and submit-review.yml produces r2+)."
+    ),
+)
 @click.option("--site-prefix", default="livingproof-report-site-")
 def prepare_review_ready_history_command(
     repo,

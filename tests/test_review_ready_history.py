@@ -128,7 +128,7 @@ class _Loader:
         self.error = error
         self.calls: list[dict] = []
 
-    def __call__(self, repo, output, *, workflow, prefix, limit):
+    def __call__(self, repo, output, *, workflow, prefix, limit, **_extra):
         self.calls.append({"repo": repo, "workflow": workflow, "prefix": prefix, "limit": limit})
         if self.error is not None:
             raise self.error
@@ -383,9 +383,11 @@ def _stub_loader_script(body: str) -> str:
 
 
 _MISSING = (
+    "from livingproof_results_github_actions import history as rga_history\n"
     "def _missing(*a, **k):\n    raise FileNotFoundError('none')\n"
-    "rh._load_default_branch_history = _missing\n"
-    "rh.Store = lambda repo: type('S', (), {'artifacts': lambda self, name=None: iter(())})()\n"
+    "rga_history.load_default_branch_history = _missing\n"
+    "rga_history.adapter.resolve_default_branch = lambda *a, **k: 'main'\n"
+    "rga_history.list_repository_artifacts = lambda *a, **k: []\n"
     "import shutil\n"
     "def _fake_assembler(staged, output):\n"
     "    output.mkdir(parents=True)\n"
@@ -452,8 +454,10 @@ def test_module_prepare_ready_fails_cleanly_without_history_or_fallback(tmp_path
 
 
 def test_umbrella_cli_prepare_review_ready_history_reports_errors(tmp_path, monkeypatch):
+    from livingproof_results_github_actions import history as rga_history
+
     monkeypatch.setattr(
-        review_history, "_load_default_branch_history", _Loader(error=FileNotFoundError("none"))
+        rga_history, "load_default_branch_history", _Loader(error=FileNotFoundError("none"))
     )
     result = CliRunner().invoke(
         evaluator_mcp,
@@ -464,9 +468,12 @@ def test_umbrella_cli_prepare_review_ready_history_reports_errors(tmp_path, monk
 
 
 def test_umbrella_cli_prepare_review_ready_history_uses_loaded_history(tmp_path, monkeypatch):
+    from livingproof_results_github_actions import history as rga_history
+
     history, ids = _multi_run_results(tmp_path / "history-results", 2)
-    monkeypatch.setattr(review_history, "_load_default_branch_history", _Loader(history))
-    monkeypatch.setattr(review_history, "Store", lambda repo: _FakeStore([], {}, {}))
+    monkeypatch.setattr(rga_history, "load_default_branch_history", _Loader(history))
+    monkeypatch.setattr(rga_history.adapter, "resolve_default_branch", lambda *a, **k: "main")
+    monkeypatch.setattr(rga_history, "list_repository_artifacts", lambda *a, **k: [])
     monkeypatch.setattr(review_history, "_default_assembler", _fake_assembler)
     monkeypatch.setattr(review_history, "_verify_installed_view", lambda output: None)
     output = tmp_path / "ready"
@@ -528,20 +535,56 @@ def test_fallback_results_are_capped_to_the_limit_without_changing_them(tmp_path
     assert _published_runs(fallback) == ids
 
 
-def test_listed_artifact_download_404_is_a_download_error_not_missing_history():
-    from livingproof_evaluator_mcp.review_history import (
-        HistoryDownloadError,
-        _download_listed_artifact,
-    )
+def test_listed_artifact_download_404_is_a_download_error_not_missing_history(tmp_path):
+    from livingproof_results_github_actions import history as rga_history
 
-    class _Adapter:
-        @staticmethod
-        def download_artifact_zip(owner, repo, artifact_id, token):
-            raise FileNotFoundError("artifact zip HTTP 404")
+    from livingproof_evaluator_mcp.review_history import HistoryDownloadError, ReviewHistoryError
+
+    def fake_json(url, token):
+        if url.endswith("/repos/Example/robot-reports"):
+            return {"default_branch": "main"}
+        if "/actions/workflows/" in url and "/runs" in url:
+            return {
+                "workflow_runs": [
+                    {
+                        "id": 10,
+                        "event": "push",
+                        "head_branch": "main",
+                        "head_repository": {"full_name": "Example/robot-reports"},
+                        "status": "completed",
+                        "conclusion": "success",
+                        "created_at": "2026-12-20T00:00:00Z",
+                    }
+                ]
+            }
+        if "/actions/workflows" in url:
+            return {"workflows": [{"id": 1, "path": ".github/workflows/verify-and-report.yml"}]}
+        if "/actions/runs/10/artifacts" in url:
+            return {
+                "artifacts": [
+                    {
+                        "id": 42,
+                        "name": "livingproof-results-0193a8f0-0000-7000-8000-000000000018-r1",
+                        "expired": False,
+                        "created_at": "2026-12-20T00:00:00Z",
+                    }
+                ]
+            }
+        raise AssertionError(f"Unexpected URL: {url}")
+
+    def missing_zip(owner, repo, artifact_id, token):
+        raise FileNotFoundError("artifact zip HTTP 404")
 
     with pytest.raises(HistoryDownloadError) as caught:
-        _download_listed_artifact(_Adapter, "Example", "robot-reports", "42", "token")
+        rga_history.load_default_branch_history(
+            "Example/robot-reports",
+            tmp_path / "out",
+            token="token",
+            json_fetcher=fake_json,
+            zip_fetcher=missing_zip,
+        )
     assert isinstance(caught.value.__cause__, FileNotFoundError)
+    assert isinstance(caught.value, ReviewHistoryError)
     assert not isinstance(caught.value, FileNotFoundError)
 
 
@@ -561,9 +604,10 @@ def test_artifact_download_404_fails_instead_of_falling_back(tmp_path):
 def test_module_prepare_ready_exits_nonzero_on_artifact_download_404(tmp_path):
     fallback, _ = _multi_run_results(tmp_path / "this-run", 0)
     script = _stub_loader_script(
+        "from livingproof_results_github_actions import history as rga_history\n"
         "def _gone(*a, **k):\n"
         "    raise rh.HistoryDownloadError('artifact zip HTTP 404')\n"
-        "rh._load_default_branch_history = _gone\n"
+        "rga_history.load_default_branch_history = _gone\n"
     )
     result = subprocess.run(
         [
@@ -597,7 +641,7 @@ def _run(status, conclusion, **extra):
 
 
 def test_producer_filter_keeps_only_successfully_completed_runs_and_page_length():
-    from livingproof_evaluator_mcp.review_history import _successful_producers_only
+    from livingproof_results_github_actions.history import successful_producers_only
 
     page = [
         _run("completed", "success"),
@@ -607,7 +651,7 @@ def test_producer_filter_keeps_only_successfully_completed_runs_and_page_length(
         _run("completed", "timed_out"),
         _run("completed", "success", event="workflow_dispatch"),
     ]
-    fetch = _successful_producers_only(lambda url, token: {"workflow_runs": list(page)})
+    fetch = successful_producers_only(lambda url, token: {"workflow_runs": list(page)})
 
     runs = fetch("https://api.github.com/x/actions/workflows/1/runs", "t")["workflow_runs"]
 
@@ -617,10 +661,10 @@ def test_producer_filter_keeps_only_successfully_completed_runs_and_page_length(
 
 
 def test_producer_filter_leaves_other_listings_unchanged():
-    from livingproof_evaluator_mcp.review_history import _successful_producers_only
+    from livingproof_results_github_actions.history import successful_producers_only
 
     payload = {"artifacts": [{"id": 1}]}
-    assert _successful_producers_only(lambda url, token: payload)("u", "t") is payload
+    assert successful_producers_only(lambda url, token: payload)("u", "t") is payload
 
 
 GOLDEN_ID = "0193a8f0-0000-7000-8000-000000000018"
@@ -904,7 +948,22 @@ def test_missing_or_empty_current_results_fail_cleanly(tmp_path, make, history):
     assert not (tmp_path / "ready").exists()
 
 
-_HISTORY = "import shutil\nfrom pathlib import Path\nHISTORY = Path(HIST)\ndef _load(repo, output, **k):\n    shutil.copytree(HISTORY, output)\nrh._load_default_branch_history = _load\nrh.Store = lambda repo: type('S', (), {'artifacts': lambda self, name=None: iter(())})()\ndef _fake_assembler(staged, output):\n    output.mkdir(parents=True)\n    shutil.copytree(staged / 'runs', output / 'runs')\nrh._default_assembler = _fake_assembler\nrh._verify_installed_view = lambda output: None\n"
+_HISTORY = (
+    "import shutil\n"
+    "from pathlib import Path\n"
+    "from livingproof_results_github_actions import history as rga_history\n"
+    "HISTORY = Path(HIST)\n"
+    "def _load(repo, output, **k):\n"
+    "    shutil.copytree(HISTORY, output)\n"
+    "rga_history.load_default_branch_history = _load\n"
+    "rga_history.adapter.resolve_default_branch = lambda *a, **k: 'main'\n"
+    "rga_history.list_repository_artifacts = lambda *a, **k: []\n"
+    "def _fake_assembler(staged, output):\n"
+    "    output.mkdir(parents=True)\n"
+    "    shutil.copytree(staged / 'runs', output / 'runs')\n"
+    "rh._default_assembler = _fake_assembler\n"
+    "rh._verify_installed_view = lambda output: None\n"
+)
 
 
 def _module(tmp_path, stub, *args, github_output=None):
@@ -980,9 +1039,10 @@ def test_module_prepare_ready_empty_current_results_argument_keeps_strict_behavi
 def test_module_prepare_ready_fails_on_download_404_with_current_results(tmp_path):
     current = _current_results(tmp_path / "current")
     script = (
+        "from livingproof_results_github_actions import history as rga_history\n"
         "def _gone(*a, **k):\n"
         "    raise rh.HistoryDownloadError('artifact zip HTTP 404')\n"
-        "rh._load_default_branch_history = _gone\n"
+        "rga_history.load_default_branch_history = _gone\n"
     )
     result = _module(
         tmp_path, script, "--output", str(tmp_path / "ready"), "--current-results", str(current)
@@ -993,10 +1053,13 @@ def test_module_prepare_ready_fails_on_download_404_with_current_results(tmp_pat
 
 
 def test_umbrella_cli_prepare_review_ready_history_merges_current_results(tmp_path, monkeypatch):
+    from livingproof_results_github_actions import history as rga_history
+
     history, history_ids = _multi_run_results(tmp_path / "history-results", 1)
     current = _current_results(tmp_path / "current")
-    monkeypatch.setattr(review_history, "_load_default_branch_history", _Loader(history))
-    monkeypatch.setattr(review_history, "Store", lambda repo: _FakeStore([], {}, {}))
+    monkeypatch.setattr(rga_history, "load_default_branch_history", _Loader(history))
+    monkeypatch.setattr(rga_history.adapter, "resolve_default_branch", lambda *a, **k: "main")
+    monkeypatch.setattr(rga_history, "list_repository_artifacts", lambda *a, **k: [])
     monkeypatch.setattr(review_history, "_default_assembler", _fake_assembler)
     monkeypatch.setattr(review_history, "_verify_installed_view", lambda output: None)
     output = tmp_path / "ready"
@@ -1016,3 +1079,345 @@ def test_umbrella_cli_prepare_review_ready_history_merges_current_results(tmp_pa
     )
     assert result.exit_code == 0, result.output
     assert _published_runs(output) == sorted(history_ids + _published_runs(current))
+
+
+def test_select_history_results_passes_explicit_token_from_env(tmp_path, monkeypatch):
+    from livingproof_results_github_actions import history as rga_history
+
+    history, _ = _multi_run_results(tmp_path / "history-results", 0)
+    captured: list[str] = []
+
+    def spy(repo, work, **kwargs):
+        captured.append(kwargs["token"])
+        return history, DEFAULT_BRANCH_HISTORY
+
+    monkeypatch.setattr(rga_history, "select_history_results", spy)
+
+    monkeypatch.setenv("GH_TOKEN", "sentinel-gh-token")
+    monkeypatch.setenv("GITHUB_TOKEN", "sentinel-github-token")
+    select_history_results(REPO, tmp_path / "work")
+
+    monkeypatch.setenv("GH_TOKEN", "   ")
+    monkeypatch.setenv("GITHUB_TOKEN", "sentinel-github-token")
+    select_history_results(REPO, tmp_path / "work")
+
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    monkeypatch.setenv("GITHUB_TOKEN", "sentinel-github-token")
+    select_history_results(REPO, tmp_path / "work")
+
+    assert captured == [
+        "sentinel-gh-token",
+        "sentinel-github-token",
+        "sentinel-github-token",
+    ]
+
+
+@pytest.mark.parametrize("env_var", ["GH_TOKEN", "GITHUB_TOKEN"])
+def test_prepare_history_delegates_to_rga_overlay_revisions_with_explicit_token(
+    tmp_path, monkeypatch, env_var
+):
+    from livingproof_results_github_actions import history as rga_history
+
+    history, ids = _multi_run_results(tmp_path / "history-results", 0)
+    captured: dict[str, object] = {}
+
+    def spy_overlay(results_dir, output_dir, **kwargs):
+        captured.update(kwargs)
+        shutil.copytree(results_dir, output_dir)
+        rebuild_index(
+            output_dir,
+            limit=7,
+            source={"kind": "github-actions-artifacts", "location": REPO},
+        )
+        return rga_history.OverlayResult(runs=ids, overlaid_runs=[], baseline_runs=ids)
+
+    monkeypatch.delenv("GH_TOKEN", raising=False)
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.setenv(env_var, "overlay-token")
+    monkeypatch.setattr(rga_history, "overlay_revisions", spy_overlay)
+
+    output = tmp_path / "ready"
+    prepared = review_history.prepare_history(
+        history,
+        output,
+        repo=REPO,
+        submission_workflow=SUBMISSION_WORKFLOW,
+        assembler=_fake_assembler,
+        verify_view=False,
+    )
+
+    assert prepared == ids
+    assert captured["repo"] == REPO
+    assert captured["token"] == "overlay-token"
+    assert captured["revision_workflow"] == ".github/workflows/submit-review.yml"
+    assert captured["revision_events"] == ("workflow_dispatch",)
+    assert captured["paired_artifact_prefix"] == SITE
+    assert captured["artifact_prefix"] == "livingproof-results-"
+    assert callable(captured["revision_validator"])
+    index_meta = json.loads((output / "index.json").read_text(encoding="utf-8"))
+    assert index_meta["limit"] == 7
+    assert index_meta["source"] == {"kind": "github-actions-artifacts", "location": REPO}
+
+
+def _zip_directory(source: Path) -> bytes:
+    from io import BytesIO
+    from zipfile import ZipFile
+
+    buffer = BytesIO()
+    with ZipFile(buffer, "w") as archive:
+        for entry in sorted(source.rglob("*")):
+            if entry.is_file():
+                archive.write(entry, entry.relative_to(source).as_posix())
+    return buffer.getvalue()
+
+
+def _make_rev2_archive(tmp_path: Path, history: Path, run_id: str) -> tuple[Path, bytes]:
+    saved = history / "runs" / run_id
+    receipt = tmp_path / "receipt"
+    _make_receipt(receipt, saved, "req-strict-1", "FAIL", "Completed review revision.")
+    rev2 = tmp_path / "rev2-results"
+    compose(
+        saved,
+        rev2 / "runs" / run_id,
+        [receipt],
+        revision=2,
+        public_run_url=f"run/{run_id}/",
+        submission_workflow=SUBMISSION_WORKFLOW,
+    )
+    rebuild_index(rev2)
+    return rev2, _zip_directory(rev2)
+
+
+def test_prepare_history_overlays_completed_digest_and_rejects_in_progress_or_bad_digest(
+    tmp_path, monkeypatch
+):
+    from livingproof_results_github_actions import history as rga_history
+
+    history, ids = _multi_run_results(tmp_path / "history-results", 0)
+    run_id = ids[0]
+    _rev2, archive_bytes = _make_rev2_archive(tmp_path, history, run_id)
+    valid_digest = "sha256:" + sha256(archive_bytes).hexdigest()
+
+    monkeypatch.setattr(rga_history.adapter, "resolve_default_branch", lambda *a, **k: "main")
+    monkeypatch.setattr(rga_history.adapter, "download_artifact_zip", lambda *a, **k: archive_bytes)
+
+    artifacts = [
+        {
+            "id": 501,
+            "name": f"livingproof-results-{run_id}-r2",
+            "workflow_run": {"id": 50},
+            "expired": False,
+            "digest": valid_digest,
+        },
+        {"id": 502, "name": f"{SITE}{run_id}-r2", "workflow_run": {"id": 50}, "expired": False},
+    ]
+    monkeypatch.setattr(rga_history, "list_repository_artifacts", lambda *a, **k: artifacts)
+    monkeypatch.setattr(
+        rga_history,
+        "fetch_workflow_run",
+        lambda *a, **k: {
+            "path": ".github/workflows/submit-review.yml",
+            "event": "workflow_dispatch",
+            "head_branch": "main",
+            "head_repository": {"full_name": REPO},
+            "status": "in_progress",
+            "conclusion": "success",
+        },
+    )
+
+    out_ignored = tmp_path / "ignored"
+    review_history.prepare_history(
+        history,
+        out_ignored,
+        repo=REPO,
+        submission_workflow=SUBMISSION_WORKFLOW,
+        assembler=_fake_assembler,
+        verify_view=False,
+    )
+    assert verify_run(out_ignored / "runs" / run_id).manifest.get("revision", 1) == 1
+
+    # Completed run with matching digest overlays r2.
+    monkeypatch.setattr(
+        rga_history,
+        "fetch_workflow_run",
+        lambda *a, **k: {
+            "path": ".github/workflows/submit-review.yml",
+            "event": "workflow_dispatch",
+            "head_branch": "main",
+            "head_repository": {"full_name": REPO},
+            "status": "completed",
+            "conclusion": "success",
+        },
+    )
+    out_ok = tmp_path / "overlaid-ok"
+    review_history.prepare_history(
+        history,
+        out_ok,
+        repo=REPO,
+        submission_workflow=SUBMISSION_WORKFLOW,
+        assembler=_fake_assembler,
+        verify_view=False,
+    )
+    assert verify_run(out_ok / "runs" / run_id).manifest["revision"] == 2
+
+    # Completed run with mismatched digest must fail.
+    artifacts[0]["digest"] = "sha256:" + ("0" * 64)
+    with pytest.raises(ReviewHistoryError, match="digest"):
+        review_history.prepare_history(
+            history,
+            tmp_path / "bad-digest",
+            repo=REPO,
+            submission_workflow=SUBMISSION_WORKFLOW,
+            assembler=_fake_assembler,
+            verify_view=False,
+        )
+
+
+def test_store_with_fetch_zip_verifies_real_digest_and_legacy_store_refuses_digest(tmp_path):
+    history, ids = _multi_run_results(tmp_path / "history-results", 0)
+    run_id = ids[0]
+    rev2, archive_bytes = _make_rev2_archive(tmp_path, history, run_id)
+    valid_digest = "sha256:" + sha256(archive_bytes).hexdigest()
+    site_stub = tmp_path / "site-stub"
+    site_stub.mkdir()
+
+    artifacts = [
+        {
+            "id": 601,
+            "name": f"livingproof-results-{run_id}-r2",
+            "workflow_run": {"id": 60},
+            "expired": False,
+            "digest": valid_digest,
+        },
+        {"id": 602, "name": f"{SITE}{run_id}-r2", "workflow_run": {"id": 60}, "expired": False},
+    ]
+
+    class _ZipStore(_FakeStore):
+        def fetch_zip(self, artifact: dict) -> bytes:
+            assert artifact["id"] == 601
+            return archive_bytes
+
+    out = tmp_path / "zip-store-ok"
+    review_history.prepare_history(
+        history,
+        out,
+        repo=REPO,
+        submission_workflow=SUBMISSION_WORKFLOW,
+        store=_ZipStore(
+            artifacts, {601: rev2, 602: site_stub}, {60: ".github/workflows/submit-review.yml"}
+        ),
+        assembler=_fake_assembler,
+        verify_view=False,
+    )
+    assert verify_run(out / "runs" / run_id).manifest["revision"] == 2
+
+    # Legacy duck-typed store without fetch_zip must refuse artifacts carrying a digest.
+    legacy_store = _FakeStore(
+        artifacts, {601: rev2, 602: site_stub}, {60: ".github/workflows/submit-review.yml"}
+    )
+    with pytest.raises(ReviewHistoryError, match="fetch_zip"):
+        review_history.prepare_history(
+            history,
+            tmp_path / "legacy-digest",
+            repo=REPO,
+            submission_workflow=SUBMISSION_WORKFLOW,
+            store=legacy_store,
+            assembler=_fake_assembler,
+            verify_view=False,
+        )
+
+
+def test_legacy_store_fetch_rejects_symlinks_and_non_int_artifact_ids(tmp_path):
+    history, ids = _multi_run_results(tmp_path / "history-results", 0)
+    run_id = ids[0]
+    rev2, _ = _make_rev2_archive(tmp_path, history, run_id)
+    secret = tmp_path / "secret.txt"
+    secret.write_text("do-not-leak", encoding="utf-8")
+    (rev2 / "runs" / run_id / "leak.txt").symlink_to(secret)
+    site_stub = tmp_path / "site-stub"
+    site_stub.mkdir()
+
+    class _SymlinkStore(_FakeStore):
+        def fetch(self, artifact: dict, target: Path) -> None:
+            shutil.copytree(self._payloads[artifact["id"]], target, symlinks=True)
+
+    symlink_store = _SymlinkStore(
+        [
+            {
+                "id": 701,
+                "name": f"livingproof-results-{run_id}-r2",
+                "workflow_run": {"id": 70},
+                "expired": False,
+            },
+            {"id": 702, "name": f"{SITE}{run_id}-r2", "workflow_run": {"id": 70}, "expired": False},
+        ],
+        {701: rev2, 702: site_stub},
+        {70: ".github/workflows/submit-review.yml"},
+    )
+    with pytest.raises(ReviewHistoryError, match="symlink"):
+        review_history.prepare_history(
+            history,
+            tmp_path / "symlink-out",
+            repo=REPO,
+            submission_workflow=SUBMISSION_WORKFLOW,
+            store=symlink_store,
+            assembler=_fake_assembler,
+            verify_view=False,
+        )
+
+    # Non-int IDs must not be coerced into integer keys in _store_overlay_kwargs.
+    bad_id_store = _FakeStore(
+        [
+            {
+                "id": "701",
+                "name": f"livingproof-results-{run_id}-r2",
+                "workflow_run": {"id": 70},
+                "expired": False,
+            },
+            {"id": 702, "name": f"{SITE}{run_id}-r2", "workflow_run": {"id": 70}, "expired": False},
+        ],
+        {702: site_stub},
+        {70: ".github/workflows/submit-review.yml"},
+    )
+    with pytest.raises(KeyError):
+        kwargs = review_history._store_overlay_kwargs(bad_id_store, REPO, None)
+        kwargs["zip_fetcher"]("Example", "robot-reports", "701", "")
+
+
+@pytest.mark.parametrize("blank_prefix", ["", "   "])
+def test_blank_site_prefix_still_requires_paired_site_artifact(tmp_path, blank_prefix):
+    history, ids = _multi_run_results(tmp_path / "history-results", 0)
+    run_id = ids[0]
+    rev2, _ = _make_rev2_archive(tmp_path, history, run_id)
+    store = _FakeStore(
+        [
+            {
+                "id": 801,
+                "name": f"livingproof-results-{run_id}-r2",
+                "workflow_run": {"id": 80},
+                "expired": False,
+            },
+        ],
+        {801: rev2},
+        {80: ".github/workflows/submit-review.yml"},
+    )
+    with pytest.raises(ReviewHistoryError, match="paired artifact"):
+        review_history.prepare_history(
+            history,
+            tmp_path / "unpaired-out",
+            repo=REPO,
+            site_prefix=blank_prefix,
+            submission_workflow=SUBMISSION_WORKFLOW,
+            store=store,
+            assembler=_fake_assembler,
+            verify_view=False,
+        )
+
+
+@pytest.mark.parametrize("param", ["fallback_results", "current_results"])
+def test_prepare_review_ready_history_rejects_output_inside_input_dir(tmp_path, param):
+    source = _current_results(tmp_path / "input")
+    loader = _Loader(error=FileNotFoundError("none"))
+    with pytest.raises(ReviewHistoryError, match="outside"):
+        _prepare(source / "nested-output", loader, **{param: source})
+    assert loader.calls == []

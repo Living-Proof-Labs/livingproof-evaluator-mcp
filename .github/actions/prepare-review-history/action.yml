@@ -66,7 +66,9 @@ inputs:
     required: false
     default: ""
   original-workflow:
-    description: Workflow file path that produced revision 1 Results on the default branch.
+    description: >-
+      Deprecated compatibility input (ignored; history-workflow selects r1 and
+      submit-review.yml produces r2+ revisions).
     required: false
     default: ".github/workflows/verify-and-report.yml"
   site-prefix:

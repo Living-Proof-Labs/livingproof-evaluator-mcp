@@ -5,27 +5,59 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import shutil
 import sys
 from collections.abc import Callable, Sequence
 from hashlib import sha256
 from importlib.metadata import version
+from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from typing import Any
+from zipfile import ZipFile
 
-from livingproof_results import rebuild_index, run_ids, select_latest_snapshot, verify_run
+from livingproof_results import rebuild_index
+
+try:
+    from livingproof_results_github_actions import history as rga_history
+except ModuleNotFoundError as exc:
+    if exc.name and exc.name.split(".", 1)[0] == "livingproof_results_github_actions":
+        raise RuntimeError(
+            "Install livingproof-evaluator-mcp[publisher] to prepare review history "
+            "(requires livingproof-results-github-actions>=4.8.0,<5)."
+        ) from exc
+    raise
 
 from livingproof_evaluator_mcp.report_reviews import OFFER, compose, keeps_original_evidence
 from livingproof_evaluator_mcp.review_publication import (
     ORIGINAL,
+    RECEIVER,
+    RESULTS,
     SITE,
     Store,
-    candidates,
-    snapshot,
 )
 from livingproof_evaluator_mcp.review_report import write_run_page
 
 Assembler = Callable[[Path, Path], object]
+
+HISTORY_WORKFLOW = rga_history.HISTORY_WORKFLOW
+RESULTS_PREFIX = rga_history.RESULTS_PREFIX
+DEFAULT_HISTORY_LIMIT = rga_history.DEFAULT_HISTORY_LIMIT
+MAX_HISTORY_LIMIT = rga_history.MAX_HISTORY_LIMIT
+DEFAULT_BRANCH_HISTORY = rga_history.DEFAULT_BRANCH_HISTORY
+FALLBACK_RESULTS = rga_history.FALLBACK_RESULTS
+CURRENT_RESULTS = rga_history.CURRENT_RESULTS
+
+HistoryLoader = rga_history.HistoryLoader
+ReviewHistoryError = rga_history.HistoryPreparationError
+HistoryDownloadError = rga_history.HistoryDownloadError
+
+
+def _github_token() -> str:
+    return (
+        os.environ.get("GH_TOKEN", "").strip() or os.environ.get("GITHUB_TOKEN", "").strip() or ""
+    )
 
 
 def _default_assembler(results_dir: Path, output: Path) -> None:
@@ -50,38 +82,115 @@ def _verify_installed_view(output: Path) -> None:
             raise ValueError(f"Reporter view asset has the wrong digest: {relative}")
 
 
-def _latest_revision_dir(
+def _validate_reviewed_revision(baseline_run: Any, reviewed_run: Any) -> bool:
+    if not keeps_original_evidence(baseline_run, reviewed_run):
+        raise ReviewHistoryError(
+            "Reviewed revision changed the original automated verdict or evidence."
+        )
+    return True
+
+
+def _store_overlay_kwargs(
     store: Store,
-    run_id: str,
-    baseline_dir: Path,
-    artifacts: Sequence[dict],
-    work: Path,
+    repo: str,
+    artifacts: Sequence[dict] | None,
+) -> dict[str, Any]:
+    """Adapt a legacy Store caller/test double to livingproof-results-github-actions."""
+    cached_artifacts = list(artifacts) if artifacts is not None else list(store.artifacts())
+    by_id: dict[int, dict] = {}
+    for item in cached_artifacts:
+        raw_id = item.get("id")
+        if isinstance(raw_id, int) and not isinstance(raw_id, bool) and raw_id >= 1:
+            existing = by_id.get(raw_id)
+            if existing is None or (existing.get("expired") and not item.get("expired")):
+                by_id[raw_id] = item
+    active_branch = getattr(store, "_default_branch", None) or "__store__"
+
+    def run_fetcher(_owner: str, _repo: str, wf_run_id: int, _token: str) -> dict[str, Any]:
+        trusted = store.trusted(wf_run_id, RECEIVER)
+        return {
+            "path": RECEIVER,
+            "event": "workflow_dispatch",
+            "head_branch": active_branch,
+            "head_repository": {"full_name": repo},
+            "status": "completed",
+            "conclusion": "success" if trusted else "failure",
+        }
+
+    fetch_zip_fn = getattr(store, "fetch_zip", None)
+
+    def zip_fetcher(_owner: str, _repo: str, artifact_id: str, _token: str) -> bytes:
+        artifact = by_id[int(artifact_id)]
+        if callable(fetch_zip_fn):
+            return fetch_zip_fn(artifact)
+        if artifact.get("digest"):
+            raise ReviewHistoryError(
+                "Store implementation must provide fetch_zip() to verify GitHub artifact digests."
+            )
+        with TemporaryDirectory() as tmp:
+            fetched = Path(tmp) / "artifact"
+            store.fetch(artifact, fetched)
+            if fetched.is_symlink() or any(p.is_symlink() for p in fetched.rglob("*")):
+                raise ReviewHistoryError("Unsafe symlink in fetched artifact.")
+            buffer = BytesIO()
+            with ZipFile(buffer, "w") as archive:
+                for entry in sorted(fetched.rglob("*")):
+                    if entry.is_file() and not entry.is_symlink():
+                        archive.write(entry, entry.relative_to(fetched).as_posix())
+            return buffer.getvalue()
+
+    return {
+        "default_branch": active_branch,
+        "artifacts": cached_artifacts,
+        "run_fetcher": run_fetcher,
+        "zip_fetcher": zip_fetcher,
+    }
+
+
+def _assemble_review_site(
+    overlaid_dir: Path,
+    overlay: rga_history.OverlayResult,
+    output: Path,
     *,
-    original_workflow: str,
-    site_prefix: str,
-) -> Path | None:
-    baseline = snapshot(baseline_dir)
-    choices = [(baseline, baseline_dir)]
-    for rank, artifact, _ in candidates(
-        store,
-        run_id,
-        artifacts,
-        original_workflow=original_workflow,
-        site_prefix=site_prefix,
-    ):
-        if rank == 1:
-            continue
-        folder = work / f"{run_id}-r{rank}-{artifact['id']}"
-        store.fetch(artifact, folder)
-        candidate_run = folder / "runs" / run_id
-        state = snapshot(candidate_run)
-        if (state.run_id, state.revision) != (run_id, rank):
-            raise ValueError("Reviewed Results artifact does not match its revision.")
-        choices.append((state, candidate_run))
-    latest = select_latest_snapshot(run_id, (state for state, _ in choices))
-    if latest == baseline:
-        return None
-    return next(path for state, path in choices if state == latest)
+    public_report_root: str,
+    submission_workflow: str,
+    assembler: Assembler | None,
+    verify_view: bool,
+) -> list[str]:
+    render = assembler or _default_assembler
+    root = public_report_root.rstrip("/")
+    overlaid_set = set(overlay.overlaid_runs)
+    index_file = overlaid_dir / "index.json"
+    index_meta = json.loads(index_file.read_text(encoding="utf-8")) if index_file.is_file() else {}
+    with TemporaryDirectory() as directory:
+        staged = Path(directory) / "staged"
+        (staged / "runs").mkdir(parents=True)
+        for run_id in overlay.runs:
+            source_dir = overlaid_dir / "runs" / run_id
+            target = staged / "runs" / run_id
+            if run_id in overlaid_set:
+                shutil.copytree(source_dir, target)
+            else:
+                run_url = f"{root}/run/{run_id}/" if root else f"run/{run_id}/"
+                compose(
+                    source_dir,
+                    target,
+                    (),
+                    public_run_url=run_url,
+                    submission_workflow=submission_workflow,
+                )
+        rebuild_index(
+            staged,
+            limit=index_meta.get("limit"),
+            source=index_meta.get("source"),
+        )
+        render(staged, output)
+    if verify_view:
+        _verify_installed_view(output)
+    for run_id in overlay.runs:
+        shown = json.loads((output / "runs" / run_id / "run.json").read_bytes())
+        write_run_page(output, run_id, shown["verdict"], shown.get("automated_verdict"))
+    return overlay.runs
 
 
 def prepare_history(
@@ -98,66 +207,52 @@ def prepare_history(
     assembler: Assembler | None = None,
     verify_view: bool = True,
 ) -> list[str]:
-    """Overlay accepted review revisions, attach the MCP offer, and assemble the viewer."""
-    if output.exists() or output.resolve().is_relative_to(results_dir.resolve()):
-        raise ValueError("Use a new output directory outside the input results directory.")
-    ids = list(run_ids(results_dir))
-    if not ids:
-        raise ValueError("No saved runs found in the input results directory.")
+    """Overlay accepted review revisions, attach the MCP offer, and assemble the viewer.
+
+    Delegates trusted higher-revision (``r2+``) discovery, paired-artifact checks,
+    digest verification, extraction, and snapshot ranking to
+    ``livingproof_results_github_actions.history.overlay_revisions``.
+    ``original_workflow`` is retained for CLI/API compatibility; only ``r2+``
+    revisions from ``submit-review.yml`` are overlaid.
+    """
+    del original_workflow
+    if (
+        output.exists()
+        or output.is_symlink()
+        or output.resolve().is_relative_to(results_dir.resolve())
+    ):
+        raise ReviewHistoryError("Use a new output directory outside the input results directory.")
     workflow_url = (
         submission_workflow or f"https://github.com/{repo}/actions/workflows/submit-review.yml"
     )
-    active_store = store if store is not None else Store(repo)
-    cached_artifacts = list(artifacts) if artifacts is not None else list(active_store.artifacts())
-    render = assembler or _default_assembler
-    root = public_report_root.rstrip("/")
-
+    overlay_kwargs: dict[str, Any] = (
+        _store_overlay_kwargs(store, repo, artifacts)
+        if store is not None
+        else {"artifacts": artifacts}
+    )
     with TemporaryDirectory() as directory:
-        work = Path(directory)
-        downloads = work / "downloads"
-        downloads.mkdir()
-        staged = work / "staged"
-        (staged / "runs").mkdir(parents=True)
-
-        for run_id in ids:
-            baseline_dir = results_dir / "runs" / run_id
-            baseline_run = verify_run(baseline_dir)
-            target = staged / "runs" / run_id
-            reviewed = _latest_revision_dir(
-                active_store,
-                run_id,
-                baseline_dir,
-                cached_artifacts,
-                downloads,
-                original_workflow=original_workflow,
-                site_prefix=site_prefix,
-            )
-            if reviewed is not None:
-                reviewed_run = verify_run(reviewed)
-                if not keeps_original_evidence(baseline_run, reviewed_run):
-                    raise ValueError(
-                        "Reviewed revision changed the original automated verdict or evidence."
-                    )
-                shutil.copytree(reviewed, target)
-            else:
-                run_url = f"{root}/run/{run_id}/" if root else f"run/{run_id}/"
-                compose(
-                    baseline_dir,
-                    target,
-                    (),
-                    public_run_url=run_url,
-                    submission_workflow=workflow_url,
-                )
-
-        rebuild_index(staged)
-        render(staged, output)
-
-    if verify_view:
-        _verify_installed_view(output)
-    for run_id in ids:
-        shown = json.loads((output / "runs" / run_id / "run.json").read_bytes())
-        write_run_page(output, run_id, shown["verdict"], shown.get("automated_verdict"))
-    return ids
+        overlaid_dir = Path(directory) / "overlaid"
+        overlay = rga_history.overlay_revisions(
+            results_dir,
+            overlaid_dir,
+            repo=repo,
+            token=_github_token(),
+            revision_workflow=RECEIVER,
+            revision_events=("workflow_dispatch",),
+            paired_artifact_prefix=site_prefix.strip() or SITE,
+            artifact_prefix=RESULTS,
+            revision_validator=_validate_reviewed_revision,
+            **overlay_kwargs,
+        )
+        return _assemble_review_site(
+            overlaid_dir,
+            overlay,
+            output,
+            public_report_root=public_report_root,
+            submission_workflow=workflow_url,
+            assembler=assembler,
+            verify_view=verify_view,
+        )
 
 
 def main() -> None:
@@ -167,7 +262,11 @@ def main() -> None:
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--public-report-root", default="")
     parser.add_argument("--submission-workflow", default="")
-    parser.add_argument("--original-workflow", default=ORIGINAL)
+    parser.add_argument(
+        "--original-workflow",
+        default=ORIGINAL,
+        help="Deprecated compatibility option (ignored; only r2+ submit-review.yml runs are overlaid).",
+    )
     parser.add_argument("--site-prefix", default=SITE)
     args = parser.parse_args()
     ids = prepare_history(
@@ -182,167 +281,11 @@ def main() -> None:
     print(f"Prepared review-ready history for {len(ids)} run(s) at {args.output}.")
 
 
-# Review-ready history for consumer workflows: load the default-branch Results
-# history, fall back to this run's Results only when the caller allows it, overlay
-# accepted review revisions, attach relative AI Agent offers, and verify them.
-
-HISTORY_WORKFLOW = "verify-and-report.yml"
-RESULTS_PREFIX = "livingproof-results-"
-DEFAULT_HISTORY_LIMIT = 20
-MAX_HISTORY_LIMIT = 20
-DEFAULT_BRANCH_HISTORY = "default-branch-history"
-FALLBACK_RESULTS = "fallback-results"
-CURRENT_RESULTS = "current-results"
-
-HistoryLoader = Callable[..., object]
-
-
-class ReviewHistoryError(ValueError):
-    """A review-ready history could not be prepared or failed its offer check."""
-
-
-class HistoryDownloadError(ReviewHistoryError):
-    """A history artifact that GitHub listed could not be downloaded."""
-
-
-def _producer_completed_successfully(run: object) -> bool:
-    """Keep only producer runs that completed successfully.
-
-    A recorded FAIL verdict still completes the producer successfully, because
-    verify-action exits 0 for a recorded FAIL. Results uploaded by a producer that
-    later failed, was cancelled, or is still running are not published history.
-    """
-    return (
-        isinstance(run, dict)
-        and run.get("status") == "completed"
-        and run.get("conclusion") == "success"
-    )
-
-
-def _successful_producers_only(fetch):
-    """Drop unsuccessful producer runs from workflow-run listings.
-
-    The filtered page keeps its original length with ineligible placeholder runs,
-    so the adapter's pagination still reads every later page.
-    """
-
-    def filtered(url: str, token: str):
-        payload = fetch(url, token)
-        runs = payload.get("workflow_runs") if isinstance(payload, dict) else None
-        if not isinstance(runs, list):
-            return payload
-        kept = [run for run in runs if _producer_completed_successfully(run)]
-        placeholders = [{"event": "merge_group"}] * (len(runs) - len(kept))
-        return {**payload, "workflow_runs": kept + placeholders}
-
-    return filtered
-
-
-def _download_listed_artifact(adapter, owner: str, repo: str, artifact_id: str, token: str):
-    """Download an artifact GitHub listed; its failure is never a missing history."""
-    try:
-        return adapter.download_artifact_zip(owner, repo, artifact_id, token)
-    except FileNotFoundError as exc:
-        raise HistoryDownloadError(
-            f"History artifact {artifact_id} was listed but could not be downloaded."
-        ) from exc
-
-
-def _load_default_branch_history(
-    repo: str,
-    output: Path,
-    *,
-    workflow: str,
-    prefix: str,
-    limit: int,
-) -> None:
-    import os
-    from functools import partial
-
-    from livingproof_results_github_actions import adapter
-
-    owner, name = adapter.parse_owner_repo(repo)
-    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
-    adapter.load_workflow_artifact(
-        owner,
-        name,
-        workflow,
-        output,
-        token,
-        name_prefix=prefix,
-        limit=limit,
-        json_fetcher=_successful_producers_only(adapter._github_get_json),
-        zip_fetcher=partial(_download_listed_artifact, adapter),
-    )
-
-
-def _keep_indexed_runs(results_dir: Path) -> None:
-    """Drop the adapter's extra ``limit + 1`` run staged only to compute more_available."""
-    index_file = results_dir / "index.json"
-    if not index_file.is_file():
-        return
-    listed = {
-        entry["id"] for entry in json.loads(index_file.read_text(encoding="utf-8")).get("runs", [])
-    }
-    for run_id in run_ids(results_dir):
-        if run_id not in listed:
-            shutil.rmtree(results_dir / "runs" / run_id)
-
-
-def _cap_runs(results_dir: Path, limit: int) -> None:
-    """Keep at most the newest ``limit`` runs, by the run ID order the index uses."""
-    ids = _saved_runs(results_dir)
-    if len(ids) <= limit:
-        return
-    for run_id in ids[:-limit]:
-        shutil.rmtree(results_dir / "runs" / run_id)
-    rebuild_index(results_dir)
-
-
-def _saved_runs(results_dir: Path) -> list[str]:
-    if not (results_dir / "index.json").is_file() or not (results_dir / "runs").is_dir():
-        return []
-    return list(run_ids(results_dir))
-
-
-def _current_runs(current_results: Path) -> list[str]:
-    """Return the run IDs saved in the caller's current Results, or fail clearly."""
-    runs_dir = current_results / "runs"
-    ids = (
-        sorted(entry.name for entry in runs_dir.iterdir() if (entry / "run.json").is_file())
-        if runs_dir.is_dir()
-        else []
-    )
-    if not ids:
-        raise ReviewHistoryError(
-            f"current-results {str(current_results)!r} does not exist or holds no saved runs."
-        )
-    return ids
-
-
-def _merge_current_results(
-    current_results: Path, current_ids: Sequence[str], history: Path | None, work: Path
-) -> Path:
-    """Copy history and the current Results into a new store; current runs win on collision.
-
-    Neither the caller's ``current_results`` nor the downloaded history is changed.
-    """
-    merged = work / "merged-results"
-    (merged / "runs").mkdir(parents=True)
-    if history is not None:
-        for run_id in _saved_runs(history):
-            if run_id not in current_ids:
-                shutil.copytree(history / "runs" / run_id, merged / "runs" / run_id)
-    for run_id in current_ids:
-        shutil.copytree(current_results / "runs" / run_id, merged / "runs" / run_id)
-    rebuild_index(merged)
-    return merged
-
-
 def select_history_results(
     repo: str,
     work: Path,
     *,
+    token: str | None = None,
     fallback_results: Path | None = None,
     current_results: Path | None = None,
     history_workflow: str = HISTORY_WORKFLOW,
@@ -350,53 +293,22 @@ def select_history_results(
     limit: int = DEFAULT_HISTORY_LIMIT,
     loader: HistoryLoader | None = None,
 ) -> tuple[Path, str]:
-    """Load the default-branch Results history, or use the allowed fallback.
+    """Load default-branch Results history via ``livingproof-results-github-actions``.
 
-    Returns the Results directory to publish and its source
-    (``default-branch-history``, ``current-results``, or ``fallback-results``). Only a
-    missing history (no saved default-branch runs of the workflow, or no such workflow
-    yet) allows the fallback or, with ``current_results``, the current Results alone;
-    any other load failure is raised.
-
-    With ``current_results`` (the Results this workflow run just saved, which the
-    history cannot list yet because its producer run is still in progress), the
-    current runs are merged into the loaded history, winning on a repeated run ID.
-    ``fallback_results`` is then not used, because the current Results already cover
-    a missing history.
+    Resolves ``GH_TOKEN`` / ``GITHUB_TOKEN`` when ``token`` is omitted so the
+    underlying history API receives an explicit token.
     """
-    if not 1 <= limit <= MAX_HISTORY_LIMIT:
-        raise ReviewHistoryError(f"History limit must be between 1 and {MAX_HISTORY_LIMIT}.")
-    current_ids = _current_runs(current_results) if current_results is not None else []
-    load = loader or _load_default_branch_history
-    loaded = work / "history-results"
-    missing: Exception | None = None
-    try:
-        load(repo, loaded, workflow=history_workflow, prefix=results_prefix, limit=limit)
-    except FileNotFoundError as exc:
-        missing = exc
-    if missing is None and _saved_runs(loaded):
-        _keep_indexed_runs(loaded)
-        if current_results is None:
-            _cap_runs(loaded, limit)
-            return loaded, DEFAULT_BRANCH_HISTORY
-        merged = _merge_current_results(current_results, current_ids, loaded, work)
-        _cap_runs(merged, limit)
-        return merged, DEFAULT_BRANCH_HISTORY
-    if current_results is not None:
-        only_current = _merge_current_results(current_results, current_ids, None, work)
-        _cap_runs(only_current, limit)
-        return only_current, CURRENT_RESULTS
-    if fallback_results is not None and _saved_runs(fallback_results):
-        if len(_saved_runs(fallback_results)) > limit:
-            capped = work / "fallback-results"
-            shutil.copytree(fallback_results, capped)
-            _cap_runs(capped, limit)
-            return capped, FALLBACK_RESULTS
-        return fallback_results, FALLBACK_RESULTS
-    error = ReviewHistoryError(
-        "No default-branch report history could be loaded and no fallback Results were used."
+    return rga_history.select_history_results(
+        repo,
+        work,
+        token=_github_token() if token is None else token,
+        fallback_results=fallback_results,
+        current_results=current_results,
+        history_workflow=history_workflow,
+        results_prefix=results_prefix,
+        limit=limit,
+        loader=loader,
     )
-    raise error from missing
 
 
 def relative_offer_problems(output: Path, ids: Sequence[str]) -> list[str]:
@@ -440,21 +352,28 @@ def prepare_review_ready_history(
 ) -> tuple[list[str], str]:
     """Prepare the review-ready history a consumer workflow publishes.
 
-    Loads the default-branch Results history of ``history_workflow`` (up to
-    ``limit`` runs), falling back to ``fallback_results`` only when that history
-    does not exist yet and the caller supplied it. With ``current_results``, the
-    Results this run just saved are merged into that history (or used alone when
-    no history exists yet) without changing the caller's directory. Overlays
-    accepted review revisions, attaches the AI Agent offer to every run, and,
-    without ``public_report_root``, fails unless every offer is a relative
-    ``run/<id>/`` link with its static run page.
+    Delegates default-branch Results history loading, ``current-results`` merging,
+    fallback handling, capping, and trusted ``r2+`` revision overlay to
+    ``livingproof-results-github-actions``. Attaches the AI Agent offer to every
+    unreviewed run and, without ``public_report_root``, fails unless every offer
+    is a relative ``run/<id>/`` link with its static run page.
     """
-    if output.exists():
+    if output.exists() or output.is_symlink():
         raise ReviewHistoryError("Use a new output directory for the review-ready history.")
+    resolved_output = output.resolve()
+    for label, path in (
+        ("fallback-results", fallback_results),
+        ("current-results", current_results),
+    ):
+        if path is not None and resolved_output.is_relative_to(path.resolve()):
+            raise ReviewHistoryError(
+                f"Output directory {str(output)!r} must be outside {label} ({str(path)!r})."
+            )
     with TemporaryDirectory() as directory:
         results_dir, source = select_history_results(
             repo,
             Path(directory),
+            token=_github_token(),
             fallback_results=fallback_results,
             current_results=current_results,
             history_workflow=history_workflow,
@@ -485,8 +404,6 @@ def prepare_review_ready_history(
 
 
 def prepare_ready_main(argv: Sequence[str] | None = None) -> None:
-    import os
-
     parser = argparse.ArgumentParser(
         prog="python -m livingproof_evaluator_mcp.review_history prepare-ready",
         description=prepare_review_ready_history.__doc__,
@@ -500,7 +417,14 @@ def prepare_ready_main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--limit", type=int, default=DEFAULT_HISTORY_LIMIT)
     parser.add_argument("--public-report-root", default="")
     parser.add_argument("--submission-workflow", default="")
-    parser.add_argument("--original-workflow", default=ORIGINAL)
+    parser.add_argument(
+        "--original-workflow",
+        default=ORIGINAL,
+        help=(
+            "Deprecated compatibility option (ignored; --history-workflow selects r1 "
+            "and submit-review.yml produces r2+)."
+        ),
+    )
     parser.add_argument("--site-prefix", default=SITE)
     args = parser.parse_args(argv)
     fallback = Path(args.fallback_results) if args.fallback_results.strip() else None

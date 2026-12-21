@@ -58,6 +58,7 @@ class Store:
             and run["head_branch"] == branch
             and (run.get("head_repository") or {}).get("full_name", "").casefold()
             == self.repo.casefold()
+            and run.get("status") == "completed"
             and run["conclusion"] == "success"
         )
 
@@ -67,6 +68,15 @@ class Store:
             endpoint += f"&name={name}"
         for page in json.loads(gh("api", endpoint, "--paginate", "--slurp")):
             yield from page["artifacts"]
+
+    def fetch_zip(self, artifact) -> bytes:
+        """Download raw zip bytes for one exact numeric artifact ID."""
+        raw_id = artifact["id"]
+        if isinstance(raw_id, bool) or not isinstance(raw_id, int) or raw_id < 1:
+            raise ValueError("Invalid artifact download ID.")
+        return subprocess.check_output(
+            ["gh", "api", f"repos/{self.repo}/actions/artifacts/{raw_id}/zip"]
+        )
 
     def fetch(self, artifact, target):
         # Exact numeric ID; never resolve an archive from its display name alone.
