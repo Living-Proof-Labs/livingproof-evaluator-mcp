@@ -187,12 +187,13 @@ the GitHub caller separately from the optional, self-reported
 `assisting_client`.
 
 Each accepted request becomes its own result, for example
-**aroller + ChatGPT** and **aroller + Claude**. Submitted Markdown and safe
-raster images render inline inside the interactive report (Reporter 5.13.0 or
-later), its printable pages, and the standalone no-JavaScript run page; active
-or unlinked content is omitted safely. The exact rationale, Markdown, and image
-bytes stay linked in their original evaluator files, and the original saved
-Results stay byte-identical.
+**aroller + ChatGPT** and **aroller + Claude**. Submitted Markdown (up to
+256 KiB) and safe raster images render inline inside the interactive report
+(Reporter 5.13.0 or later), its printable pages, and the standalone
+no-JavaScript run page; active or unlinked content is omitted safely. The exact
+Markdown and image bytes stay linked in their original evaluator files, the
+rationale stays in `human-review.json`, and the original saved Results stay
+byte-identical.
 
 ## How reviews take part in the run grade
 
@@ -218,5 +219,5 @@ The static `run/<run id>/index.html` page shows the revision's overall
 `verdict`, and adds the original automated verdict when the two differ.
 Checks that a revision continues the original run compare the original
 automated verdict, artifacts, and evaluator rows rather than requiring the
-overall verdict to stay the same. Automatic publication and inline rendering of
-the submitted Markdown and images are not part of this first pass.
+overall verdict to stay the same. Automatic publication is not part of this
+first pass.
