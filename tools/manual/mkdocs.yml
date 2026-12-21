@@ -32,7 +32,10 @@ extra_css:
 nav:
   - Documentation home: https://docs.livingprooflabs.com/
   - Start here: index.md
-  - Proposed evaluator design: overview.md
+  - Review a run: docs/review-a-run.md
+  - Add review to your repository: docs/human-review-submission.md
+  - Dry-run validation: docs/review-dry-run.md
+  - Design and architecture: overview.md
   - Contribute: docs/contribute.md
   - Tasks: tasks.md
   - Version and source: version.md

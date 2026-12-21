@@ -124,10 +124,16 @@ def build() -> None:
             if url.scheme or url.netloc or not url.path or url.path.startswith("/"):
                 return match[0]
             resolved = posixpath.normpath(posixpath.join(posixpath.dirname(path), url.path))
-            if resolved in mapping:
-                relative = posixpath.relpath(
-                    mapping[resolved], posixpath.dirname(destination) or "."
-                )
+            if (
+                resolved in mapping
+                or (ROOT / resolved).is_file()
+                and resolved.startswith("docs/static/")
+            ):
+                if resolved in mapping:
+                    target_page = mapping[resolved]
+                else:
+                    target_page = "static/" + resolved.removeprefix("docs/static/")
+                relative = posixpath.relpath(target_page, posixpath.dirname(destination) or ".")
                 return "](" + urlunsplit(("", "", relative, url.query, url.fragment)) + ")"
             return (
                 "]("
@@ -165,6 +171,19 @@ def build() -> None:
             ]
         )
     )
+
+    static = ROOT / "docs/static"
+    if static.is_dir():
+        for item in sorted(static.rglob("*")):
+            if item.is_symlink():
+                raise ValueError(f"docs/static must not contain symlinks: {item}")
+            if item.is_file():
+                target = source / "static" / item.relative_to(static)
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(item, target)
+                record["sources"][item.relative_to(ROOT).as_posix()] = hashlib.sha256(
+                    item.read_bytes()
+                ).hexdigest()
 
     assets = source / "assets"
     assets.mkdir(parents=True, exist_ok=True)
