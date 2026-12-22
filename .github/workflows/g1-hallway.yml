@@ -27,13 +27,13 @@ jobs:
           path: g1-template
           persist-credentials: false
       - name: Set up Living Proof
-        uses: Living-Proof-Labs/livingproof/.github/actions/system-test@5cac60899ba6abe08dea7a352136e57d2886e4c3 # v17.8.11
+        uses: Living-Proof-Labs/livingproof/.github/actions/system-test@a5034ba9e785f0d00220f0d97655965879d03be5 # v17.8.17
         with:
           step: setup-shim
           image: ${{ env.RUNTIME }}
       - name: Verify G1 in MuJoCo
         id: verify
-        uses: Living-Proof-Labs/verify-action@92bfed913399749cbb32bf24c174fd1fc95756c6 # v2.0.10
+        uses: Living-Proof-Labs/verify-action@56b2dcdeecf5aa59bbacf2f4859a95e0ae167c45 # v2.0.12
         with:
           commit: ${{ github.sha }}
           config: g1-template/.github/livingproof/g1-mujoco.json
@@ -42,7 +42,7 @@ jobs:
           output: ${{ runner.temp }}/livingproof-results
       - name: Save the original Results as revision 1
         id: results
-        uses: Living-Proof-Labs/livingproof-results-github-actions@cc782884947b8ae768dcf00e54e81224baaadf15 # v4.7.4
+        uses: Living-Proof-Labs/livingproof-results-github-actions@3ec5c61be64e3cfdddcc6b953da879c49ea67f96 # v4.8.1
         with:
           source: ${{ runner.temp }}/livingproof-results
           artifact-name: livingproof-results-${{ steps.verify.outputs.run_id }}-r1
