@@ -391,3 +391,29 @@ def test_dispatch_inputs_expose_review_prerequisites():
     assert "decode MCAP when required" in verdict
     assert "exact review payload and mode" in rationale
     assert "approval before dispatching" in rationale
+
+
+def test_review_guide_matches_receipt_artifacts_and_retention():
+    root = Path(__file__).resolve().parents[1]
+    guide = (root / "src/livingproof_evaluator_mcp/review-instructions-v3.md").read_text(
+        encoding="utf-8"
+    )
+    intake = (root / ".github/actions/human-evaluation-intake/action.yml").read_text(
+        encoding="utf-8"
+    )
+    workflow = (root / ".github/workflows/submit-review.yml").read_text(encoding="utf-8")
+
+    assert "name: accepted-review-${{ github.run_id }}" in intake
+    assert "retention-days: 90" in intake
+    assert "name: mock-review-handoff-${{ github.run_id }}" in workflow
+    assert "name: submitted-payload-${{ github.run_id }}" in workflow
+    assert workflow.count("retention-days: 14") == 2
+
+    normalized = " ".join(guide.split())
+    assert "`accepted-review-<GitHub Actions run ID>` for 90 days" in normalized
+    assert "`mock-review-handoff-<GitHub Actions run ID>`" in normalized
+    assert "`submitted-payload-<GitHub Actions run ID>`" in normalized
+    assert "for 14 days" in normalized
+    assert "the receipt artifact `accepted-review-<GitHub Actions run ID>`" in normalized
+    assert "without `review-bundle/`" in normalized
+    assert "the recorded actor in `accepted-review.json`" in normalized

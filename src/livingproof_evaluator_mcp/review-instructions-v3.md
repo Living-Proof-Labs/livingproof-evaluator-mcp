@@ -144,7 +144,10 @@ submission is still available if the reviewer explicitly chooses it.
 The report owner's authorized repository receives the review, not necessarily
 the repository serving the report. Treat submissions as public. Do not
 include secrets, private customer material, or unapproved personal data.
-GitHub retains real submission inputs and bundle files for 14 days. A
+GitHub retains real submission inputs and bundle files in
+`accepted-review-<GitHub Actions run ID>` for 90 days (and for 14 days in
+`mock-review-handoff-<GitHub Actions run ID>` or legacy
+`submitted-payload-<GitHub Actions run ID>`). A
 receipt is not proof that the review is visible in the report.
 
 | Input | Value |
@@ -193,11 +196,15 @@ Use the returned run link. If none is returned, list that workflow's
 ID to a unique receipt. Never guess from the latest run or dispatch again to
 check status.
 
-- **Real submission:** Verify workflow success and the artifact
-  `submitted-payload-<GitHub Actions run ID>`. Verify the approved inputs and
-  any files under `review-bundle/`, comparing digests when available.
-  Link the verified run and receipt. Say exactly what you checked. A queued
-  run is not a receipt; an ambiguous match remains unverified.
+- **Real submission:** Verify workflow success and the receipt artifact
+  `accepted-review-<GitHub Actions run ID>` (mock runs in the evaluator
+  repository also upload `mock-review-handoff-<GitHub Actions run ID>` without
+  `review-bundle/`, and legacy runs also upload
+  `submitted-payload-<GitHub Actions run ID>`). Verify the approved inputs in
+  `submitted-payload.json`, the recorded actor in `accepted-review.json`, and
+  any files under `review-bundle/`, comparing digests when available. Link
+  the verified run and receipt. Say exactly what you checked. A queued run
+  is not a receipt; an ambiguous match remains unverified.
 - **Dry run:** Verify the successful validation and “No review was recorded”
   outcome. There is no receipt or attached result. A real submission needs a
   fresh approval with `dry_run: false`.
