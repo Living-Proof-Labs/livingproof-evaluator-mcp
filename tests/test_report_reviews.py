@@ -14,6 +14,7 @@ from livingproof_evaluator_schema import SCHEMA_ROOT
 from livingproof_results import copy_golden, golden_run, verify_run
 from referencing import Registry, Resource
 
+from livingproof_evaluator_mcp import submit_review
 from livingproof_evaluator_mcp.cli import evaluator_mcp
 from livingproof_evaluator_mcp.report_reviews import _evaluator_version, compose
 from livingproof_evaluator_mcp.review_bundle import decode_bundle
@@ -159,6 +160,45 @@ def test_multiple_reviews_appear_as_separate_nongrading_results(saved, tmp_path)
     assert by_name["aroller + Claude"][0]["verdict"] == "FAIL"
     for relative, data in decode_bundle(first["review_bundle"]).items():
         assert (path / "output/bundle" / relative).read_bytes() == data
+
+
+def test_roboto_advisory_keeps_github_submitter_and_original_grade(saved, tmp_path):
+    source = verify_run(saved)
+    source_snapshot = _snapshot(saved)
+    actor = "keel-agent-lpl"
+    receipt = tmp_path / "receipt"
+    receipt.mkdir()
+    payload = {
+        "run_id": source.id,
+        "run_sha256": sha256((saved / "run.json").read_bytes()).hexdigest(),
+        "request_id": "roboto-practice-advisory",
+        "verdict": "ADVISORY",
+        "rationale": "Practice advisory only; no robot grade.",
+        "assisting_client": "roboto",
+        "dry_run": "false",
+    }
+    context = {
+        "GITHUB_EVENT_NAME": "workflow_dispatch",
+        "GITHUB_REPOSITORY": REPOSITORY,
+        "GITHUB_REF": "refs/heads/main",
+        "GITHUB_RUN_ATTEMPT": "1",
+        "GITHUB_RUN_ID": "42",
+        "GITHUB_WORKFLOW_REF": f"{REPOSITORY}/{WORKFLOW}@refs/heads/main",
+        "GITHUB_ACTOR": actor,
+        "GITHUB_ACTOR_ID": "12345",
+        "GITHUB_TRIGGERING_ACTOR": actor,
+    }
+    assert submit_review.receive(context, {"inputs": payload}, receipt)
+    out = tmp_path / "composed"
+    compose(saved, out, [receipt], submission_workflow=WORKFLOW_URL)
+    run = verify_run(out)
+    assert run.id == source.id
+    assert run.manifest["verdict"] == source.manifest["verdict"]
+    entry = run.manifest["evaluators"][-1]
+    assert entry["grading"] == "none"
+    result = json.loads((out / "evaluators" / entry["id"] / "result.json").read_text())
+    assert result["descriptor"]["title"] == "keel-agent-lpl + Roboto"
+    assert _snapshot(saved) == source_snapshot
 
 
 def test_wrong_run_or_duplicate_or_altered_receipt_does_not_write_report(saved, tmp_path):

@@ -68,6 +68,7 @@ def test_refuse_untrusted_provenance(context, payload, key, value, tmp_path):
     [
         {"extra": "not a declared input"},
         {"actor": "another-reviewer", "actor_id": "12345"},
+        {"assisting_client": "unrecognized-client"},
         {"run_id": "not-a-run-id"},
         {"run_id": "01b789ab-cdef-4123-b456-0123456789ab"},
         {"run_id": "01B789AB-CDEF-7123-B456-0123456789AB"},
