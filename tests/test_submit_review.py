@@ -68,6 +68,10 @@ def test_refuse_untrusted_provenance(context, payload, key, value, tmp_path):
     [
         {"extra": "not a declared input"},
         {"actor": "another-reviewer", "actor_id": "12345"},
+        {"assisting_client": "<script>"},
+        {"assisting_client": "fake\nreport"},
+        {"assisting_client": " spaced "},
+        {"assisting_client": "x" * 49},
         {"run_id": "not-a-run-id"},
         {"run_id": "01b789ab-cdef-4123-b456-0123456789ab"},
         {"run_id": "01B789AB-CDEF-7123-B456-0123456789AB"},
@@ -119,6 +123,12 @@ def test_receiver_accepts_another_authenticated_github_user(context, payload, tm
 
 def test_omitted_or_blank_bundle_keeps_payload(payload):
     assert submit_review.validated_review({"inputs": payload | {"review_bundle": ""}}) == payload
+
+
+@pytest.mark.parametrize("client", ["roboto", "New Robotics_AI 2.0", "x", "x" * 48])
+def test_saves_reported_client_exactly_without_a_provider_registry(payload, client):
+    selected = payload | {"assisting_client": client}
+    assert submit_review.validated_review({"inputs": selected}) == selected
 
 
 def test_runner_binds_new_receipt_to_caller_and_exact_payload(context, payload, tmp_path):

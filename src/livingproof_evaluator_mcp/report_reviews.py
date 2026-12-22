@@ -23,7 +23,7 @@ from livingproof_results.run import (
 
 from .results_advisory import _manifest_bytes, _unique_object
 from .review_bundle import decode_bundle
-from .submit_review import ACCOUNT, CLIENTS, ID, WORKFLOW, validated_review
+from .submit_review import ACCOUNT, ID, WORKFLOW, validated_review
 from .submit_review import FORMAT as SUBMISSION_FORMAT
 
 OFFER = "ai-agent"
@@ -33,6 +33,15 @@ SUBMISSION_URL = re.compile(
     r"https://github\.com/[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+"
     r"/actions/workflows/submit-review\.yml"
 )
+
+
+# Closed compatibility mapping for names already stored in historical receipts.
+# It does not restrict intake; new clients supply their own name.
+_LEGACY_CLIENT_LABELS = {"chatgpt": "ChatGPT", "antigravity": "Antigravity Remote"}
+
+
+def _display_client(name: str) -> str:
+    return _LEGACY_CLIENT_LABELS.get(name, name[:1].upper() + name[1:])
 
 
 def _review_guide(workflow_url):
@@ -393,10 +402,9 @@ def compose(
             )
         for meta, payload, accepted_at in accepted:
             actor = meta["actor"]
-            provider = CLIENTS.get(payload.get("assisting_client"), "Not recorded")
-            title = (
-                f"{actor} + {provider}" if provider != "Not recorded" else f"{actor} · Human review"
-            )
+            reported_client = payload.get("assisting_client")
+            provider = _display_client(reported_client) if reported_client else "Not recorded"
+            title = f"{actor} + {provider}" if reported_client else f"{actor} · Human review"
             token = sha256(payload["request_id"].encode()).hexdigest()
             evaluator_id = f"human-review-{token[:32]}"
             attachments = (

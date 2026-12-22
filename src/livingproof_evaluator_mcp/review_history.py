@@ -23,7 +23,8 @@ from tempfile import TemporaryDirectory
 from typing import Any
 from zipfile import ZipFile
 
-from livingproof_results import rebuild_index, run_ids
+from livingproof_results import rebuild_index, run_ids, verify_run
+from livingproof_results.run import write_json_atomic
 
 try:
     from livingproof_results_github_actions import history as rga_history
@@ -35,7 +36,12 @@ except ModuleNotFoundError as exc:  # pragma: no cover - depends on the install 
 else:
     _IMPORT_ERROR = None
 
-from livingproof_evaluator_mcp.report_reviews import OFFER, compose, keeps_original_evidence
+from livingproof_evaluator_mcp.report_reviews import (
+    OFFER,
+    _public_url,
+    compose,
+    keeps_original_evidence,
+)
 from livingproof_evaluator_mcp.review_publication import (
     ORIGINAL,
     RECEIVER,
@@ -153,6 +159,38 @@ def _store_overlay_kwargs(
     }
 
 
+def _stage_saved_review_offer(source_dir: Path, target: Path, run_url: str) -> bool:
+    """Keep a verified saved review; bind its offer to this render's run page."""
+    source = verify_run(source_dir)
+    manifest = source.manifest
+    if not any(entry["id"] == OFFER for entry in manifest["evaluators"]):
+        return False
+    if manifest.get("revision", 1) < 2 or not any(
+        entry["id"].startswith("human-review-") for entry in manifest["evaluators"]
+    ):
+        raise ReviewHistoryError("Use the original Results run, not a previously composed copy.")
+
+    offer = f"evaluators/{OFFER}/output/offer.json"
+    source.artifact(offer)  # Require this file to be covered by the verified Results manifest.
+    run_url = _public_url(run_url, source.id)
+    shutil.copytree(source_dir, target)
+    output = target / offer
+    old_payload = json.loads(output.read_bytes())
+    if not isinstance(old_payload, dict) or "run_url" not in old_payload:
+        raise ReviewHistoryError("The saved AI Agent offer is not valid.")
+    if old_payload["run_url"] != run_url:
+        old_payload["run_url"] = run_url
+        write_json_atomic(output, old_payload)
+        data = output.read_bytes()
+        for entry in manifest["artifacts"]:
+            if entry["path"] == offer:
+                entry.update(size_bytes=len(data), sha256=sha256(data).hexdigest())
+                break
+        write_json_atomic(target / "run.json", manifest)
+        verify_run(target)
+    return True
+
+
 def _assemble_review_site(
     overlaid_dir: Path,
     overlay: Any,
@@ -176,13 +214,14 @@ def _assemble_review_site(
                 shutil.copytree(source_dir, target)
             else:
                 run_url = f"{root}/run/{run_id}/" if root else f"run/{run_id}/"
-                compose(
-                    source_dir,
-                    target,
-                    (),
-                    public_run_url=run_url,
-                    submission_workflow=submission_workflow,
-                )
+                if not _stage_saved_review_offer(source_dir, target, run_url):
+                    compose(
+                        source_dir,
+                        target,
+                        (),
+                        public_run_url=run_url,
+                        submission_workflow=submission_workflow,
+                    )
         rebuild_index(staged)
         render(staged, output)
     if verify_view:

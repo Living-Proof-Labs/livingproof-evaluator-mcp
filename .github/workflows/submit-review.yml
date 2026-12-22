@@ -43,7 +43,7 @@ on:
         required: true
         type: string
       assisting_client:
-        description: "Optional assisting client: dot, chatgpt, claude, grok, or antigravity."
+        description: "Optional self-reported AI client name (1–48 plain-text characters; not a GitHub identity)."
         required: false
         type: string
       review_bundle:

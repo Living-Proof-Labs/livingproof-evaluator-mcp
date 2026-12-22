@@ -161,7 +161,7 @@ visible in the report.
 | `request_id` | Generate one ID, 1–128 ASCII letters, digits, or `.`, `_`, `:`, `-`, starting with a letter or digit. |
 | `verdict` | The human's choice: `PASS`, `FAIL`, or `ADVISORY`. |
 | `rationale` | Exact agreed explanation, nonempty and at most 2,000 characters. |
-| `assisting_client` | `dot`, `chatgpt`, `claude`, `grok`, or `antigravity`; omit if not applicable. |
+| `assisting_client` | Self-reported assisting AI name, not a GitHub identity. Use 1–48 ASCII letters, digits, spaces, periods, underscores, or hyphens; start and end with a letter or digit. Omit if not applicable. |
 | `review_bundle` | Optional base64 ZIP; omit only for an approved text-only review. |
 | `dry_run` | `false` for a real review; `true` only to validate without recording a review. |
 

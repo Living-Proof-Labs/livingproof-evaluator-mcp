@@ -24,13 +24,7 @@ VERDICTS = frozenset({"PASS", "FAIL", "ADVISORY"})
 FIELDS = frozenset({"run_id", "run_sha256", "request_id", "verdict", "rationale"})
 BUNDLE_FIELD = "review_bundle"
 CLIENT_FIELD = "assisting_client"
-CLIENTS = {
-    "dot": "Dot",
-    "chatgpt": "ChatGPT",
-    "claude": "Claude",
-    "grok": "Grok",
-    "antigravity": "Antigravity Remote",
-}
+CLIENT_NAME = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9 ._-]{0,46}[A-Za-z0-9])?")
 RUN_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 REQUEST_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
 
@@ -60,8 +54,9 @@ def _validate_payload(event):
         and all(character.isprintable() or character in "\r\n\t" for character in rationale)
     ):
         raise ValueError("Provide a nonempty rationale of at most 2,000 characters.")
-    if inputs.get(CLIENT_FIELD) not in (None, "", *CLIENTS):
-        raise ValueError("Choose a supported assisting client or leave it blank.")
+    client = inputs.get(CLIENT_FIELD)
+    if client and not CLIENT_NAME.fullmatch(client):
+        raise ValueError("Use a plain-text assisting client name of 1–48 characters or omit it.")
     return {
         key: value for key, value in inputs.items() if key in FIELDS or key == "dry_run" or value
     }
