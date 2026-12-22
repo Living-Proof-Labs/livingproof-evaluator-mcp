@@ -162,7 +162,11 @@ def test_multiple_reviews_appear_as_separate_nongrading_results(saved, tmp_path)
         assert (path / "output/bundle" / relative).read_bytes() == data
 
 
-def test_roboto_advisory_keeps_github_submitter_and_original_grade(saved, tmp_path):
+@pytest.mark.parametrize(
+    ("client", "label"),
+    [("roboto", "Roboto"), ("New Robotics_AI 2.0", "New Robotics_AI 2.0")],
+)
+def test_reported_client_keeps_github_submitter_and_original_grade(saved, tmp_path, client, label):
     source = verify_run(saved)
     source_snapshot = _snapshot(saved)
     actor = "keel-agent-lpl"
@@ -174,7 +178,7 @@ def test_roboto_advisory_keeps_github_submitter_and_original_grade(saved, tmp_pa
         "request_id": "roboto-practice-advisory",
         "verdict": "ADVISORY",
         "rationale": "Practice advisory only; no robot grade.",
-        "assisting_client": "roboto",
+        "assisting_client": client,
         "dry_run": "false",
     }
     context = {
@@ -197,7 +201,7 @@ def test_roboto_advisory_keeps_github_submitter_and_original_grade(saved, tmp_pa
     entry = run.manifest["evaluators"][-1]
     assert entry["grading"] == "none"
     result = json.loads((out / "evaluators" / entry["id"] / "result.json").read_text())
-    assert result["descriptor"]["title"] == "keel-agent-lpl + Roboto"
+    assert result["descriptor"]["title"] == f"keel-agent-lpl + {label}"
     assert _snapshot(saved) == source_snapshot
 
 
