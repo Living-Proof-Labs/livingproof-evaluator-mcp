@@ -391,3 +391,83 @@ def test_dispatch_inputs_expose_review_prerequisites():
     assert "decode MCAP when required" in verdict
     assert "exact review payload and mode" in rationale
     assert "approval before dispatching" in rationale
+
+
+def test_review_guide_matches_receipt_artifacts_and_retention():
+    root = Path(__file__).resolve().parents[1]
+    guide = (root / "src/livingproof_evaluator_mcp/review-instructions-v3.md").read_text(
+        encoding="utf-8"
+    )
+    intake = (root / ".github/actions/human-evaluation-intake/action.yml").read_text(
+        encoding="utf-8"
+    )
+    workflow = (root / ".github/workflows/submit-review.yml").read_text(encoding="utf-8")
+
+    def step_block(text: str, name: str) -> str:
+        marker = f"      - name: {name}\n"
+        _, rest = text.split(marker, 1)
+        return rest.split("\n      - name:", 1)[0].split("\n    - name:", 1)[0]
+
+    def intake_step_block(text: str, name: str) -> str:
+        marker = f"    - name: {name}\n"
+        _, rest = text.split(marker, 1)
+        return rest.split("\n    - name:", 1)[0]
+
+    accepted_step = intake_step_block(
+        intake, "Retain the accepted review receipt in this repository"
+    )
+    assert "if: steps.receive.outputs.accepted == 'true'" in accepted_step
+    assert "name: accepted-review-${{ github.run_id }}" in accepted_step
+    assert "submitted-payload.json" in accepted_step
+    assert "accepted-review.json" in accepted_step
+    assert "review-bundle/" in accepted_step
+    assert "retention-days: 90" in accepted_step
+
+    mock_step = step_block(workflow, "Hand the mock review to Verify and report")
+    assert "if: steps.route.outputs.mock == 'true'" in mock_step
+    assert "name: mock-review-handoff-${{ github.run_id }}" in mock_step
+    assert "submitted-payload.json" in mock_step
+    assert "accepted-review.json" in mock_step
+    assert "review-bundle/" not in mock_step
+    assert "retention-days: 14" in mock_step
+
+    legacy_step = step_block(workflow, "Retain the legacy submitted payload")
+    assert "if: ${{ !inputs.dry_run && steps.route.outputs.mock != 'true' }}" in legacy_step
+    assert "name: submitted-payload-${{ github.run_id }}" in legacy_step
+    assert "submitted-payload.json" in legacy_step
+    assert "accepted-review.json" in legacy_step
+    assert "review-bundle/" in legacy_step
+    assert "retention-days: 14" in legacy_step
+
+    normalized = " ".join(guide.split())
+    retention_section = normalized.split("## Confirm and submit", 1)[1].split("| Input |", 1)[0]
+    assert (
+        "`accepted-review-<GitHub Actions run ID>` (requested retention: 90 days)"
+        in retention_section
+    )
+    assert (
+        "mock runs also upload `mock-review-handoff-<GitHub Actions run ID>` for 14 days "
+        "(containing `submitted-payload.json` and `accepted-review.json`, without extracted "
+        "`review-bundle/` files)" in retention_section
+    )
+    assert (
+        "non-mock runs also upload the legacy `submitted-payload-<GitHub Actions run ID>` "
+        "artifact for 14 days (including any extracted `review-bundle/` files)" in retention_section
+    )
+
+    real_bullet = normalized.split("- **Real submission:**", 1)[1].split("- **Dry run:**", 1)[0]
+    assert "`accepted-review-<GitHub Actions run ID>`" in real_bullet
+    assert (
+        "`mock-review-handoff-<GitHub Actions run ID>` (without extracted `review-bundle/` files)"
+        in real_bullet
+    )
+    assert (
+        "`submitted-payload-<GitHub Actions run ID>` artifact (including any extracted "
+        "`review-bundle/` files)" in real_bullet
+    )
+    assert "`submitted-payload.json`" in real_bullet
+    assert "`accepted-review.json`" in real_bullet
+    assert (
+        "any files under `review-bundle/` in `accepted-review-<GitHub Actions run ID>`"
+        in real_bullet
+    )
