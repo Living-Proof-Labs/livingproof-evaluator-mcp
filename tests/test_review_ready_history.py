@@ -335,6 +335,40 @@ def test_accepted_review_revision_is_overlaid_with_relative_offer(tmp_path):
         assert _offer_url(output, rid) == f"run/{rid}/"
 
 
+def test_saved_review_with_unbound_offer_is_rendered_without_composing_again(tmp_path):
+    history, ids = _multi_run_results(tmp_path / "history-results", 1)
+    run_id = ids[0]
+    original = history / "runs" / run_id
+    receipt = tmp_path / "receipt"
+    _make_receipt(receipt, original, "saved-advisory", "ADVISORY", "No new robot grade.")
+    reviewed = tmp_path / "reviewed"
+    compose(
+        original,
+        reviewed / "runs" / run_id,
+        [receipt],
+        revision=2,
+        submission_workflow=SUBMISSION_WORKFLOW,
+    )
+    rebuild_index(reviewed)
+    before = _tree_digest(reviewed)
+    output = tmp_path / "ready"
+
+    prepared, _ = _prepare(output, _Loader(reviewed))
+
+    assert prepared == [run_id]
+    assert _tree_digest(reviewed) == before
+    saved = verify_run(reviewed / "runs" / run_id)
+    rendered = verify_run(output / "runs" / run_id)
+    assert rendered.manifest["revision"] == 2
+    assert rendered.manifest["verdict"] == saved.manifest["verdict"]
+    assert rendered.manifest["evaluators"] == saved.manifest["evaluators"]
+    assert _offer_url(output, run_id) == f"run/{run_id}/"
+    assert relative_offer_problems(output, [run_id]) == []
+    for artifact in saved.artifacts:
+        if artifact.path != f"evaluators/{OFFER}/output/offer.json":
+            assert rendered.path(artifact.path).read_bytes() == saved.path(artifact).read_bytes()
+
+
 def test_absolute_offer_fails_the_relative_offer_check(tmp_path, monkeypatch):
     history, _ = _multi_run_results(tmp_path / "history-results", 1)
     real = review_history.prepare_history
