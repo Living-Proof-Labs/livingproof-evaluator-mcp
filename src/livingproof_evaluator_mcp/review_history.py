@@ -13,6 +13,7 @@ import argparse
 import json
 import os
 import shutil
+import subprocess
 import sys
 from collections.abc import Callable, Sequence
 from hashlib import sha256
@@ -62,7 +63,7 @@ def _shared_history() -> Any:
     """Return the shared history module, or explain which extra installs it."""
     if rga_history is None:
         raise ReviewHistoryError(
-            "Preparing review history requires livingproof-results-github-actions>=4.8.0; "
+            "Preparing review history requires livingproof-results-github-actions>=4.8.4; "
             "install livingproof-evaluator-mcp[publisher]."
         ) from _IMPORT_ERROR
     return rga_history
@@ -70,6 +71,35 @@ def _shared_history() -> Any:
 
 def _github_token() -> str:
     return os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
+
+
+def _revision_token() -> str:
+    """Keep the local GitHub CLI login supported for the raw shared adapter."""
+    token = _github_token()
+    if token:
+        return token
+    message = "GitHub authentication required: set GH_TOKEN or GITHUB_TOKEN, or log in with gh."
+    try:
+        result = subprocess.run(
+            ["gh", "auth", "token", "--hostname", "github.com"],
+            check=True,
+            capture_output=True,
+            stdin=subprocess.DEVNULL,
+            text=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        # CLI output and exception details may contain credentials.
+        raise ReviewHistoryError(message) from None
+    token = result.stdout.strip()
+    if (
+        not token
+        or not token.isascii()
+        or not token.isprintable()
+        or any(char.isspace() for char in token)
+    ):
+        raise ReviewHistoryError(message)
+    return token
 
 
 def _default_assembler(results_dir: Path, output: Path) -> None:
@@ -268,10 +298,12 @@ def prepare_history(
     workflow_url = (
         submission_workflow or f"https://github.com/{repo}/actions/workflows/submit-review.yml"
     )
-    # Revision lookups go through the MCP Store (gh api), as before; only the
-    # trust, pairing, digest, extraction, and ranking logic is shared.
-    overlay_kwargs = _store_overlay_kwargs(
-        store if store is not None else Store(repo), repo, artifacts
+    # Use the shared workflow-scoped discovery by default. Keep explicit
+    # Store or artifact injection compatible with existing API callers.
+    overlay_kwargs = (
+        _store_overlay_kwargs(store if store is not None else Store(repo), repo, artifacts)
+        if store is not None or artifacts is not None
+        else {}
     )
     with TemporaryDirectory() as directory:
         overlaid_dir = Path(directory) / "overlaid"
@@ -279,7 +311,7 @@ def prepare_history(
             results_dir,
             overlaid_dir,
             repo=repo,
-            token=_github_token(),
+            token=_github_token() if overlay_kwargs else _revision_token(),
             revision_workflow=RECEIVER,
             revision_events=("workflow_dispatch",),
             paired_artifact_prefix=site_prefix,
