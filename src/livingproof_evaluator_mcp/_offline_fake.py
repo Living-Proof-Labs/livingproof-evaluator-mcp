@@ -8,6 +8,9 @@ from hashlib import sha256
 from pathlib import Path
 
 FIXTURE = {"format": "livingproof-hallway-evidence/2.0.0", "id": "mcp-offline-fixture"}
+# Verifier 20.19 adds this exact advisory reference, even without a simulator.
+# The fixture does not open the referenced file or inspect host vitals.
+FIXTURE_WITH_HOST_HEALTH = {**FIXTURE, "host_health": {"path": "observation/host-health.json"}}
 TITLE = "Offline MCP fixture"
 ICON = (
     '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">'
@@ -23,7 +26,7 @@ def main() -> int:
     try:
         with args.evidence_manifest.open("rb") as handle:
             data = handle.read(4097)
-        if len(data) > 4096 or json.loads(data) != FIXTURE:
+        if len(data) > 4096 or json.loads(data) not in (FIXTURE, FIXTURE_WITH_HOST_HEALTH):
             return 2
         stamp = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
         result = {

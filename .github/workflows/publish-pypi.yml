@@ -56,7 +56,7 @@ jobs:
           python-version: '3.12'
           version: '0.13.15'
       - name: Check exact staged distribution metadata
-        uses: Living-Proof-Labs/pypi-action/.github/actions/check-pypi-metadata@b9bf3a65df2edfc8431492a0cb486e61b234a8f3 # v1.3.21
+        uses: Living-Proof-Labs/pypi-action/.github/actions/check-pypi-metadata@0a24029c371def4a641e3b9d319dc7e378a5a2b4 # v1.4.3
       - name: Smoke-test both original distributions with the tagged umbrella CLI
         shell: bash
         run: |
@@ -96,7 +96,7 @@ jobs:
           path: pypi-dist/
           merge-multiple: true
       - name: Recheck the original bytes after transfer
-        uses: Living-Proof-Labs/pypi-action/.github/actions/verify-pypi@b9bf3a65df2edfc8431492a0cb486e61b234a8f3 # v1.3.21
+        uses: Living-Proof-Labs/pypi-action/.github/actions/verify-pypi@0a24029c371def4a641e3b9d319dc7e378a5a2b4 # v1.4.3
         with:
           checksums: ${{ needs.prepare.outputs.checksums }}
       - name: Publish through Trusted Publishing
