@@ -62,7 +62,7 @@ def _shared_history() -> Any:
     """Return the shared history module, or explain which extra installs it."""
     if rga_history is None:
         raise ReviewHistoryError(
-            "Preparing review history requires livingproof-results-github-actions>=4.8.0; "
+            "Preparing review history requires livingproof-results-github-actions>=4.8.4; "
             "install livingproof-evaluator-mcp[publisher]."
         ) from _IMPORT_ERROR
     return rga_history
@@ -268,10 +268,12 @@ def prepare_history(
     workflow_url = (
         submission_workflow or f"https://github.com/{repo}/actions/workflows/submit-review.yml"
     )
-    # Revision lookups go through the MCP Store (gh api), as before; only the
-    # trust, pairing, digest, extraction, and ranking logic is shared.
-    overlay_kwargs = _store_overlay_kwargs(
-        store if store is not None else Store(repo), repo, artifacts
+    # Use the shared workflow-scoped discovery by default. Keep explicit
+    # Store or artifact injection compatible with existing API callers.
+    overlay_kwargs = (
+        _store_overlay_kwargs(store if store is not None else Store(repo), repo, artifacts)
+        if store is not None or artifacts is not None
+        else {}
     )
     with TemporaryDirectory() as directory:
         overlaid_dir = Path(directory) / "overlaid"

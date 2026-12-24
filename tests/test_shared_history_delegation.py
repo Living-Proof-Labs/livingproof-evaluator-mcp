@@ -103,6 +103,63 @@ def test_revision_overlay_runs_through_shared_overlay_revisions(tmp_path, monkey
     assert calls[0]["paired_artifact_prefix"] == "livingproof-report-site-"
 
 
+def test_default_history_lists_only_revision_workflow(tmp_path, monkeypatch):
+    history = copy_golden(tmp_path / "history")
+    rebuild_index(history)
+    root = f"https://api.github.com/repos/{REPO}"
+    calls = []
+
+    def unexpected_store(*args):
+        raise AssertionError("Default history must not instantiate the repository-wide Store")
+
+    def fake_json(url, token):
+        calls.append(url)
+        assert token == "fixture-token"
+        if url == root:
+            return {"default_branch": "main"}
+        if url.startswith(f"{root}/actions/workflows/submit-review.yml/runs?"):
+            return {"total_count": 0, "workflow_runs": []}
+        raise AssertionError(f"Unscoped artifact API request: {url}")
+
+    monkeypatch.setattr(review_history, "Store", unexpected_store)
+    monkeypatch.setattr(rga_history.adapter, "_github_get_json", fake_json)
+    monkeypatch.setenv("GH_TOKEN", "fixture-token")
+    output = tmp_path / "ready"
+    ids, source = prepare_review_ready_history(
+        output,
+        repo=REPO,
+        loader=_Loader(history),
+        assembler=_fake_assembler,
+        verify_view=False,
+    )
+    assert ids
+    assert source == "default-branch-history"
+    assert calls[0] == root
+    assert len(calls) == 2
+    assert calls[1].startswith(f"{root}/actions/workflows/submit-review.yml/runs?")
+
+
+def test_explicit_artifacts_without_store_keep_existing_injection(tmp_path, monkeypatch):
+    history = copy_golden(tmp_path / "history")
+    rebuild_index(history)
+
+    class ExplicitStore(_EmptyStore):
+        def artifacts(self, name=None):
+            raise AssertionError("An explicit artifact list must not enumerate the Store")
+
+    monkeypatch.setattr(review_history, "Store", lambda repo: ExplicitStore())
+    ids, source = prepare_review_ready_history(
+        tmp_path / "ready",
+        repo=REPO,
+        loader=_Loader(history),
+        artifacts=[],
+        assembler=_fake_assembler,
+        verify_view=False,
+    )
+    assert ids
+    assert source == "default-branch-history"
+
+
 def test_first_push_current_results_alone_comes_from_shared_selection(tmp_path):
     current = copy_golden(tmp_path / "current")
     ids = sorted(p.name for p in (current / "runs").iterdir())

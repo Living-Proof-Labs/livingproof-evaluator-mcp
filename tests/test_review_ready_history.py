@@ -419,7 +419,7 @@ def _stub_loader_script(body: str) -> str:
 _MISSING = (
     "def _missing(*a, **k):\n    raise FileNotFoundError('none')\n"
     "rh._load_default_branch_history = _missing\n"
-    "rh.Store = lambda repo: type('S', (), {'artifacts': lambda self, name=None: iter(())})()\n"
+    "rh.rga_history.adapter.resolve_default_branch = lambda *a, **k: 'main'\nrh.rga_history.list_revision_workflow_artifacts = lambda *a, **k: []\n"
     "import shutil\n"
     "def _fake_assembler(staged, output):\n"
     "    output.mkdir(parents=True)\n"
@@ -500,7 +500,12 @@ def test_umbrella_cli_prepare_review_ready_history_reports_errors(tmp_path, monk
 def test_umbrella_cli_prepare_review_ready_history_uses_loaded_history(tmp_path, monkeypatch):
     history, ids = _multi_run_results(tmp_path / "history-results", 2)
     monkeypatch.setattr(review_history, "_load_default_branch_history", _Loader(history))
-    monkeypatch.setattr(review_history, "Store", lambda repo: _FakeStore([], {}, {}))
+    monkeypatch.setattr(
+        review_history.rga_history.adapter, "resolve_default_branch", lambda *a: "main"
+    )
+    monkeypatch.setattr(
+        review_history.rga_history, "list_revision_workflow_artifacts", lambda *a, **k: []
+    )
     monkeypatch.setattr(review_history, "_default_assembler", _fake_assembler)
     monkeypatch.setattr(review_history, "_verify_installed_view", lambda output: None)
     output = tmp_path / "ready"
@@ -938,7 +943,7 @@ def test_missing_or_empty_current_results_fail_cleanly(tmp_path, make, history):
     assert not (tmp_path / "ready").exists()
 
 
-_HISTORY = "import shutil\nfrom pathlib import Path\nHISTORY = Path(HIST)\ndef _load(repo, output, **k):\n    shutil.copytree(HISTORY, output)\nrh._load_default_branch_history = _load\nrh.Store = lambda repo: type('S', (), {'artifacts': lambda self, name=None: iter(())})()\ndef _fake_assembler(staged, output):\n    output.mkdir(parents=True)\n    shutil.copytree(staged / 'runs', output / 'runs')\nrh._default_assembler = _fake_assembler\nrh._verify_installed_view = lambda output: None\n"
+_HISTORY = "import shutil\nfrom pathlib import Path\nHISTORY = Path(HIST)\ndef _load(repo, output, **k):\n    shutil.copytree(HISTORY, output)\nrh._load_default_branch_history = _load\nrh.rga_history.adapter.resolve_default_branch = lambda *a, **k: 'main'\nrh.rga_history.list_revision_workflow_artifacts = lambda *a, **k: []\ndef _fake_assembler(staged, output):\n    output.mkdir(parents=True)\n    shutil.copytree(staged / 'runs', output / 'runs')\nrh._default_assembler = _fake_assembler\nrh._verify_installed_view = lambda output: None\n"
 
 
 def _module(tmp_path, stub, *args, github_output=None):
@@ -1030,7 +1035,12 @@ def test_umbrella_cli_prepare_review_ready_history_merges_current_results(tmp_pa
     history, history_ids = _multi_run_results(tmp_path / "history-results", 1)
     current = _current_results(tmp_path / "current")
     monkeypatch.setattr(review_history, "_load_default_branch_history", _Loader(history))
-    monkeypatch.setattr(review_history, "Store", lambda repo: _FakeStore([], {}, {}))
+    monkeypatch.setattr(
+        review_history.rga_history.adapter, "resolve_default_branch", lambda *a: "main"
+    )
+    monkeypatch.setattr(
+        review_history.rga_history, "list_revision_workflow_artifacts", lambda *a, **k: []
+    )
     monkeypatch.setattr(review_history, "_default_assembler", _fake_assembler)
     monkeypatch.setattr(review_history, "_verify_installed_view", lambda output: None)
     output = tmp_path / "ready"
