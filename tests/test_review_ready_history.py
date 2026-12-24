@@ -409,6 +409,7 @@ def test_public_report_root_keeps_absolute_offers_without_relative_check(tmp_pat
 
 def _stub_loader_script(body: str) -> str:
     return (
+        "import os; os.environ['GH_TOKEN'] = 'fixture-token'\n"
         "from livingproof_evaluator_mcp import review_history as rh\n"
         "from livingproof_evaluator_mcp.review_history import prepare_ready_main\n"
         + body
@@ -498,6 +499,7 @@ def test_umbrella_cli_prepare_review_ready_history_reports_errors(tmp_path, monk
 
 
 def test_umbrella_cli_prepare_review_ready_history_uses_loaded_history(tmp_path, monkeypatch):
+    monkeypatch.setenv("GH_TOKEN", "fixture-token")
     history, ids = _multi_run_results(tmp_path / "history-results", 2)
     monkeypatch.setattr(review_history, "_load_default_branch_history", _Loader(history))
     monkeypatch.setattr(
@@ -1032,6 +1034,7 @@ def test_module_prepare_ready_fails_on_download_404_with_current_results(tmp_pat
 
 
 def test_umbrella_cli_prepare_review_ready_history_merges_current_results(tmp_path, monkeypatch):
+    monkeypatch.setenv("GH_TOKEN", "fixture-token")
     history, history_ids = _multi_run_results(tmp_path / "history-results", 1)
     current = _current_results(tmp_path / "current")
     monkeypatch.setattr(review_history, "_load_default_branch_history", _Loader(history))

@@ -13,6 +13,7 @@ import argparse
 import json
 import os
 import shutil
+import subprocess
 import sys
 from collections.abc import Callable, Sequence
 from hashlib import sha256
@@ -70,6 +71,35 @@ def _shared_history() -> Any:
 
 def _github_token() -> str:
     return os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
+
+
+def _revision_token() -> str:
+    """Keep the local GitHub CLI login supported for the raw shared adapter."""
+    token = _github_token()
+    if token:
+        return token
+    message = "GitHub authentication required: set GH_TOKEN or GITHUB_TOKEN, or log in with gh."
+    try:
+        result = subprocess.run(
+            ["gh", "auth", "token", "--hostname", "github.com"],
+            check=True,
+            capture_output=True,
+            stdin=subprocess.DEVNULL,
+            text=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        # CLI output and exception details may contain credentials.
+        raise ReviewHistoryError(message) from None
+    token = result.stdout.strip()
+    if (
+        not token
+        or not token.isascii()
+        or not token.isprintable()
+        or any(char.isspace() for char in token)
+    ):
+        raise ReviewHistoryError(message)
+    return token
 
 
 def _default_assembler(results_dir: Path, output: Path) -> None:
@@ -281,7 +311,7 @@ def prepare_history(
             results_dir,
             overlaid_dir,
             repo=repo,
-            token=_github_token(),
+            token=_github_token() if overlay_kwargs else _revision_token(),
             revision_workflow=RECEIVER,
             revision_events=("workflow_dispatch",),
             paired_artifact_prefix=site_prefix,
