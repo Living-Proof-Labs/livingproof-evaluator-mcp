@@ -152,6 +152,48 @@ def test_installed_descriptor_and_separate_offline_lifecycle(tmp_path):
     assert tree(original.folder) == original_bytes
 
 
+@pytest.mark.parametrize(
+    ("extra", "accepted"),
+    [
+        ({}, True),
+        ({"host_health": {"path": "observation/host-health.json"}}, True),
+        ({"host_health": {"path": "../host-health.json"}}, False),
+        ({"host_health": {"path": "observation/host-health.json", "extra": 1}}, False),
+        ({"trial": {"name": "mcp-offline-fixture"}}, False),
+    ],
+)
+def test_fixture_module_accepts_only_exact_synthetic_evidence(tmp_path, extra, accepted):
+    evidence = tmp_path / "evidence.json"
+    output = tmp_path / "result.json"
+    module = load(DESCRIPTOR)["entrypoint"]["module"]
+    save(
+        evidence,
+        {"format": "livingproof-hallway-evidence/2.0.0", "id": "mcp-offline-fixture", **extra},
+    )
+    original = evidence.read_bytes()
+    result = subprocess.run(
+        [sys.executable, "-I", "-m", module, str(evidence), "--out", str(output)],
+        cwd=tmp_path,
+        timeout=10,
+        check=False,
+    )
+    assert result.returncode == (0 if accepted else 2)
+    assert output.exists() is accepted
+    assert evidence.read_bytes() == original
+    if accepted:
+        advisory = load(output)
+        assert advisory["inputs"] == [
+            {
+                "role": "evidence-manifest",
+                "uri": evidence.name,
+                "sha256": sha256(original).hexdigest(),
+            }
+        ]
+        assert "verdict" not in advisory
+        assert "No provider was contacted." in advisory["advisory"]["details"]
+        assert not (tmp_path / "observation").exists()
+
+
 def test_fixture_module_refuses_nonfixture_input_or_output_overwrite(tmp_path):
     evidence = tmp_path / "evidence.json"
     output = tmp_path / "result.json"
