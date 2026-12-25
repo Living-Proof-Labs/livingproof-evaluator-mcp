@@ -146,7 +146,7 @@ jobs:
           if-no-files-found: error
   release-candidate:
     if: github.event_name == 'pull_request' && github.base_ref == 'main'
-    uses: Living-Proof-Labs/release-action/.github/workflows/semantic-release-candidate.yml@52da1cf84c31725d5965e24104433af6a81e653b # v1.5.25
+    uses: Living-Proof-Labs/release-action/.github/workflows/semantic-release-candidate.yml@411a603e907f3fe7966e2e396da6e1013146ca13 # v1.5.26
   package-candidate:
     needs: release-candidate
     if: >-
@@ -167,7 +167,7 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
       - name: Build candidate wheel, source archive and checksums
-        uses: Living-Proof-Labs/pypi-action/.github/actions/package-python@0a24029c371def4a641e3b9d319dc7e378a5a2b4 # v1.4.3
+        uses: Living-Proof-Labs/pypi-action/.github/actions/package-python@512ec546fb39cbc531c3c434bfb83e7ea10f8b01 # v1.4.5
         with:
           version: ${{ needs.release-candidate.outputs.pep440-version }}
           smoke-import: livingproof_evaluator_mcp.cli
@@ -187,7 +187,7 @@ jobs:
     if: >-
       !cancelled() && needs.package-candidate.result == 'success' &&
       github.event_name == 'pull_request'
-    uses: Living-Proof-Labs/livingproof/.github/workflows/system-test.yml@ca8330dfb5569ee153e5bf610b28d37723dddc52 # v17.9.10
+    uses: Living-Proof-Labs/livingproof/.github/workflows/system-test.yml@3fba2622b4ce41e9015c64e19115a8ae0524e06d # v17.9.13
     permissions:
       contents: read
       actions: read
@@ -215,7 +215,7 @@ jobs:
     timeout-minutes: 5
     permissions: {}
     steps:
-      - uses: Living-Proof-Labs/release-action/.github/actions/verification-gate@52da1cf84c31725d5965e24104433af6a81e653b # v1.5.25
+      - uses: Living-Proof-Labs/release-action/.github/actions/verification-gate@411a603e907f3fe7966e2e396da6e1013146ca13 # v1.5.26
         with:
           needs: ${{ toJSON(needs) }}
           required-jobs: verify, release-candidate, package-candidate
