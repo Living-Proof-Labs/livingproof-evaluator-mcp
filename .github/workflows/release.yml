@@ -47,7 +47,7 @@ jobs:
       vars.RELEASES_ENABLED != 'false' && needs.verify.result == 'success'
     permissions:
       contents: write
-    uses: Living-Proof-Labs/release-action/.github/workflows/semantic-release.yml@411a603e907f3fe7966e2e396da6e1013146ca13 # v1.5.26
+    uses: Living-Proof-Labs/release-action/.github/workflows/semantic-release.yml@cfe2cd32696c6f6386d700c5a246bce4c6a59d8c # v1.5.27
     with:
       draft-release: true
   package:
@@ -111,7 +111,7 @@ jobs:
         working-directory: dist
         run: sha256sum --strict -c SHA256SUMS
       - name: Attach assets and publish the draft
-        uses: Living-Proof-Labs/release-action/.github/actions/publish-draft-release@411a603e907f3fe7966e2e396da6e1013146ca13 # v1.5.26
+        uses: Living-Proof-Labs/release-action/.github/actions/publish-draft-release@cfe2cd32696c6f6386d700c5a246bce4c6a59d8c # v1.5.27
         with:
           asset-policy: strict
           tag: ${{ needs.release.outputs.git-tag }}
