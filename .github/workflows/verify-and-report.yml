@@ -40,21 +40,21 @@ jobs:
       artifact-id: ${{ steps.results.outputs.artifact-id }}
     steps:
       - name: Set up Living Proof
-        uses: Living-Proof-Labs/livingproof/.github/actions/system-test@3fba2622b4ce41e9015c64e19115a8ae0524e06d # v17.9.13
+        uses: Living-Proof-Labs/livingproof/.github/actions/system-test@ff5346db61cc6729a079d036e98191e07febf737 # v17.9.15
         with:
           step: setup-shim
           image: ${{ env.RUNTIME }}
 
       - name: Find the mock evaluator
         id: evaluator
-        uses: Living-Proof-Labs/livingproof/.github/actions/system-test@3fba2622b4ce41e9015c64e19115a8ae0524e06d # v17.9.13
+        uses: Living-Proof-Labs/livingproof/.github/actions/system-test@ff5346db61cc6729a079d036e98191e07febf737 # v17.9.15
         with:
           step: check-image
           image: ${{ env.RUNTIME }}
 
       - name: Stage the mock configuration
         id: trial
-        uses: Living-Proof-Labs/livingproof/.github/actions/system-test@3fba2622b4ce41e9015c64e19115a8ae0524e06d # v17.9.13
+        uses: Living-Proof-Labs/livingproof/.github/actions/system-test@ff5346db61cc6729a079d036e98191e07febf737 # v17.9.15
         with:
           step: stage-config
 
@@ -70,7 +70,7 @@ jobs:
           sim: mock
 
       - name: Check the mock verdict and evidence
-        uses: Living-Proof-Labs/livingproof/.github/actions/system-test@3fba2622b4ce41e9015c64e19115a8ae0524e06d # v17.9.13
+        uses: Living-Proof-Labs/livingproof/.github/actions/system-test@ff5346db61cc6729a079d036e98191e07febf737 # v17.9.15
         with:
           step: verify-verdict
           expected: PASS
@@ -80,7 +80,7 @@ jobs:
 
       - name: Save the original Results
         id: results
-        uses: Living-Proof-Labs/livingproof-results-github-actions@d96c43882b2301967e711446b01bad7f7228d12e # v4.8.8
+        uses: Living-Proof-Labs/livingproof-results-github-actions@387dfc7d26673dbf8907bcdf4c02b2a1df229956 # v4.8.10
         with:
           source: ${{ runner.temp }}/livingproof-results
           run-id: ${{ steps.verify.outputs.run_id }}
@@ -178,7 +178,7 @@ jobs:
       - name: Save the report copy of the initial mock run
         id: offer-saved
         if: steps.offer.outputs.artifact-id == ''
-        uses: Living-Proof-Labs/livingproof-results-github-actions@d96c43882b2301967e711446b01bad7f7228d12e # v4.8.8
+        uses: Living-Proof-Labs/livingproof-results-github-actions@387dfc7d26673dbf8907bcdf4c02b2a1df229956 # v4.8.10
         with:
           # The offer copy stores the instructional ai-agent entry (participation,
           # no verdict), which only livingproof-results >= 4.8.0 accepts. This
@@ -244,7 +244,7 @@ jobs:
             --output "$RUNNER_TEMP/proof"
       - name: Save A's original under the isolated History proof prefix
         id: original-history
-        uses: Living-Proof-Labs/livingproof-results-github-actions@d96c43882b2301967e711446b01bad7f7228d12e # v4.8.8
+        uses: Living-Proof-Labs/livingproof-results-github-actions@387dfc7d26673dbf8907bcdf4c02b2a1df229956 # v4.8.10
         with:
           source: ${{ runner.temp }}/proof-original
           run-id: ${{ env.RUN_ID }}
@@ -269,7 +269,7 @@ jobs:
               print(f"run-id={writer.id}", file=out)
           PY
       - name: Save B's original under the isolated History proof prefix
-        uses: Living-Proof-Labs/livingproof-results-github-actions@d96c43882b2301967e711446b01bad7f7228d12e # v4.8.8
+        uses: Living-Proof-Labs/livingproof-results-github-actions@387dfc7d26673dbf8907bcdf4c02b2a1df229956 # v4.8.10
         with:
           source: ${{ runner.temp }}/history-other-store
           run-id: ${{ steps.other-history.outputs.run-id }}
