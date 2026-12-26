@@ -27,7 +27,7 @@ jobs:
           path: g1-template
           persist-credentials: false
       - name: Set up Living Proof
-        uses: Living-Proof-Labs/livingproof/.github/actions/system-test@3fba2622b4ce41e9015c64e19115a8ae0524e06d # v17.9.13
+        uses: Living-Proof-Labs/livingproof/.github/actions/system-test@ff5346db61cc6729a079d036e98191e07febf737 # v17.9.15
         with:
           step: setup-shim
           image: ${{ env.RUNTIME }}
@@ -42,7 +42,7 @@ jobs:
           output: ${{ runner.temp }}/livingproof-results
       - name: Save the original Results as revision 1
         id: results
-        uses: Living-Proof-Labs/livingproof-results-github-actions@d96c43882b2301967e711446b01bad7f7228d12e # v4.8.8
+        uses: Living-Proof-Labs/livingproof-results-github-actions@387dfc7d26673dbf8907bcdf4c02b2a1df229956 # v4.8.10
         with:
           source: ${{ runner.temp }}/livingproof-results
           artifact-name: livingproof-results-${{ steps.verify.outputs.run_id }}-r1
