@@ -42,7 +42,7 @@ jobs:
           output: ${{ runner.temp }}/livingproof-results
       - name: Save the original Results as revision 1
         id: results
-        uses: Living-Proof-Labs/livingproof-results-github-actions@6d011adcad54e2f24448b3d61bc4717010a4cb15 # v4.8.11
+        uses: Living-Proof-Labs/livingproof-results-github-actions@038d36be590fb9d526d5ffd87a29ef1141433974 # v4.8.13
         with:
           source: ${{ runner.temp }}/livingproof-results
           artifact-name: livingproof-results-${{ steps.verify.outputs.run_id }}-r1
