@@ -19,7 +19,7 @@ jobs:
     if: >-
       !cancelled() && needs.verify.result == 'success' &&
       github.event_name == 'push' && github.ref == 'refs/heads/main'
-    uses: Living-Proof-Labs/livingproof/.github/workflows/system-test.yml@ae12f2f6f11db6c05c11619b614ec1e4cc3e7f2d # v17.9.17
+    uses: Living-Proof-Labs/livingproof/.github/workflows/system-test.yml@d237ba74276ca8d84bc1f83c753e2486e8069ee5 # v17.9.19
     permissions:
       contents: read
       actions: read
@@ -188,7 +188,7 @@ jobs:
           merge-multiple: true
           path: ${{ runner.temp }}/mcp-system-test
       - id: build
-        uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/build-manual@519c77a7574705a0e33cf7d784a337514b6ddb02 # v2.9.5
+        uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/build-manual@ad061b1fb0df7d4470d44726c83259ea5da98617 # v2.9.6
         env:
           MCP_PREVIEW_REPORT: ${{ steps.system-test-report.outcome == 'success' && format('{0}/mcp-system-test', runner.temp) || '' }}
         with:
@@ -287,7 +287,7 @@ jobs:
           tar -xf "$NAME_READBACK/artifact.tar" -C "$RUNNER_TEMP/release-manual"
           test -f "$RUNNER_TEMP/release-manual/index.html"
       - name: Assemble the release manual with open PR previews
-        uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/publish-pr-previews@519c77a7574705a0e33cf7d784a337514b6ddb02 # v2.9.5
+        uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/publish-pr-previews@ad061b1fb0df7d4470d44726c83259ea5da98617 # v2.9.6
         with:
           main-dir: ${{ runner.temp }}/release-manual
           preview-workflow: manual.yml
@@ -329,6 +329,6 @@ jobs:
       - name: Deploy manual
         if: steps.freshness.outputs.current == 'true'
         id: deployment
-        uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/deploy-pages@519c77a7574705a0e33cf7d784a337514b6ddb02 # v2.9.5
+        uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/deploy-pages@ad061b1fb0df7d4470d44726c83259ea5da98617 # v2.9.6
         with:
           artifact_name: github-pages-with-g1-${{ github.run_attempt }}
