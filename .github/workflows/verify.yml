@@ -187,7 +187,7 @@ jobs:
     if: >-
       !cancelled() && needs.package-candidate.result == 'success' &&
       github.event_name == 'pull_request'
-    uses: Living-Proof-Labs/livingproof/.github/workflows/system-test.yml@ae12f2f6f11db6c05c11619b614ec1e4cc3e7f2d # v17.9.17
+    uses: Living-Proof-Labs/livingproof/.github/workflows/system-test.yml@d237ba74276ca8d84bc1f83c753e2486e8069ee5 # v17.9.19
     permissions:
       contents: read
       actions: read
