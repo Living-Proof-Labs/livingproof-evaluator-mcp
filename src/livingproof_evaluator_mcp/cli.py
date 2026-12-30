@@ -47,7 +47,7 @@ def receive_review() -> None:
     "--receipt",
     multiple=True,
     type=click.Path(exists=True, file_okay=False, path_type=Path),
-    help="Directory from a verified accepted-review workflow artifact; repeat for each review.",
+    help="Directory from a verified accepted-review artifact; repeat for each review.",
 )
 @click.option(
     "--public-run-url",
@@ -55,9 +55,21 @@ def receive_review() -> None:
 )
 @click.option(
     "--submission-workflow",
-    help="GitHub URL for the report owner's submit-review.yml; omit for draft-only review.",
+    help="HTTPS GitHub submit-review.yml or GitLab review pipeline URL; omit for draft-only.",
 )
-def compose_review_run(saved_run, output, receipt, public_run_url, submission_workflow):
+@click.option(
+    "--gitlab-server-url",
+    default=None,
+    help="HTTPS origin for a self-managed GitLab server (defaults to https://gitlab.com).",
+)
+@click.option(
+    "--intake-job",
+    default=None,
+    help="GitLab CI manual intake job name (defaults to submit-review).",
+)
+def compose_review_run(
+    saved_run, output, receipt, public_run_url, submission_workflow, gitlab_server_url, intake_job
+):
     """Prepare an AI Agent offer and accepted reviews for Reporter."""
     from .report_reviews import compose
 
@@ -68,6 +80,8 @@ def compose_review_run(saved_run, output, receipt, public_run_url, submission_wo
             receipt,
             public_run_url=public_run_url,
             submission_workflow=submission_workflow,
+            gitlab_server_url=gitlab_server_url,
+            intake_job=intake_job,
         )
     except (OSError, ValueError, KeyError) as exc:
         raise click.ClickException(str(exc)) from exc
@@ -75,7 +89,7 @@ def compose_review_run(saved_run, output, receipt, public_run_url, submission_wo
 
 
 @evaluator_mcp.command("prepare-review-history")
-@click.option("--repo", required=True, help="GitHub repository (owner/name) owning the results.")
+@click.option("--repo", required=True, help="Repository path (owner/name or GitLab group/project).")
 @click.option(
     "--results-dir",
     required=True,
@@ -86,6 +100,13 @@ def compose_review_run(saved_run, output, receipt, public_run_url, submission_wo
 @click.option("--submission-workflow", default="")
 @click.option("--original-workflow", default=".github/workflows/verify-and-report.yml")
 @click.option("--site-prefix", default="livingproof-report-site-")
+@click.option("--provider", type=click.Choice(["github", "gitlab"]), default="github")
+@click.option("--gitlab-server-url", default="https://gitlab.com")
+@click.option("--api-v4-url", default="")
+@click.option("--project-id", default="")
+@click.option("--default-branch", default="")
+@click.option("--intake-job", default="submit-review")
+@click.option("--producer-job", default="verify-and-report")
 def prepare_review_history(
     repo,
     results_dir,
@@ -94,6 +115,13 @@ def prepare_review_history(
     submission_workflow,
     original_workflow,
     site_prefix,
+    provider,
+    gitlab_server_url,
+    api_v4_url,
+    project_id,
+    default_branch,
+    intake_job,
+    producer_job,
 ):
     """Overlay stacked review revisions, attach the AI Agent offer, and assemble history."""
     from .review_history import prepare_history
@@ -107,6 +135,13 @@ def prepare_review_history(
             submission_workflow=submission_workflow,
             original_workflow=original_workflow,
             site_prefix=site_prefix,
+            provider=provider,
+            gitlab_server_url=gitlab_server_url,
+            api_v4_url=api_v4_url,
+            project_id=project_id,
+            default_branch=default_branch,
+            intake_job=intake_job,
+            producer_job=producer_job,
         )
     except (OSError, ValueError, KeyError) as exc:
         raise click.ClickException(str(exc)) from exc
@@ -114,7 +149,7 @@ def prepare_review_history(
 
 
 @evaluator_mcp.command("prepare-review-ready-history")
-@click.option("--repo", required=True, help="GitHub repository (owner/name) owning the results.")
+@click.option("--repo", required=True, help="Repository path (owner/name or GitLab group/project).")
 @click.option("--output", required=True, type=click.Path(file_okay=False, path_type=Path))
 @click.option(
     "--fallback-results",
@@ -139,6 +174,13 @@ def prepare_review_history(
 @click.option("--submission-workflow", default="")
 @click.option("--original-workflow", default=".github/workflows/verify-and-report.yml")
 @click.option("--site-prefix", default="livingproof-report-site-")
+@click.option("--provider", type=click.Choice(["github", "gitlab"]), default="github")
+@click.option("--gitlab-server-url", default="https://gitlab.com")
+@click.option("--api-v4-url", default="")
+@click.option("--project-id", default="")
+@click.option("--default-branch", default="")
+@click.option("--intake-job", default="submit-review")
+@click.option("--producer-job", default="verify-and-report")
 def prepare_review_ready_history_command(
     repo,
     output,
@@ -151,6 +193,13 @@ def prepare_review_ready_history_command(
     submission_workflow,
     original_workflow,
     site_prefix,
+    provider,
+    gitlab_server_url,
+    api_v4_url,
+    project_id,
+    default_branch,
+    intake_job,
+    producer_job,
 ):
     """Load the default-branch history, overlay reviews, and attach relative offers."""
     from .review_history import prepare_review_ready_history
@@ -168,6 +217,13 @@ def prepare_review_ready_history_command(
             submission_workflow=submission_workflow,
             original_workflow=original_workflow,
             site_prefix=site_prefix,
+            provider=provider,
+            gitlab_server_url=gitlab_server_url,
+            api_v4_url=api_v4_url,
+            project_id=project_id,
+            default_branch=default_branch,
+            intake_job=intake_job,
+            producer_job=producer_job,
         )
     except (OSError, ValueError, KeyError, RuntimeError) as exc:
         raise click.ClickException(str(exc)) from exc

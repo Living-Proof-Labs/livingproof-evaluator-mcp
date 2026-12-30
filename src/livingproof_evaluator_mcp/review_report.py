@@ -224,6 +224,8 @@ def build(
     results_output: Path | None = None,
     assembler=None,
     verify_view: bool = True,
+    gitlab_server_url: str | None = None,
+    intake_job: str | None = None,
 ) -> None:
     render = assembler or _default_assembler
 
@@ -250,6 +252,8 @@ def build(
             previous_run=previous_run,
             public_run_url=run_url,
             submission_workflow=submission_workflow or None,
+            gitlab_server_url=gitlab_server_url,
+            intake_job=intake_job,
         )
         rebuild_index(stage)
         render(stage, output)

@@ -10,6 +10,14 @@ from pathlib import Path
 
 from livingproof_results import rebuild_index, select_latest_snapshot, verify_run
 
+from .gitlab_ci import (
+    GITLAB_DEFAULT_INTAKE_JOB,
+    GITLAB_DEFAULT_SERVER,
+    PROVIDER_GITHUB,
+    PROVIDER_GITLAB,
+    gitlab_submission_url,
+    validate_gitlab_job,
+)
 from .report_reviews import _read_receipt, compose
 from .review_publication import Store, gh, snapshot
 from .submit_review import ID, RUN_ID, WORKFLOW
@@ -68,20 +76,92 @@ def select_handoff(run, artifacts, *, run_id, repository, repository_id):
     return artifact
 
 
-def validate_handoff_receipt(folder: Path, *, receiver, repository, reviewed_run, reviewed_digests):
+def select_gitlab_handoff(
+    job,
+    pipeline_jobs,
+    *,
+    job_id,
+    project_id,
+    default_branch,
+    intake_job=GITLAB_DEFAULT_INTAKE_JOB,
+    expected_actor=None,
+    expected_actor_id=None,
+):
+    """Validate a successful, un-retried manual GitLab review intake job."""
+    validated_job, pipeline, user = validate_gitlab_job(
+        job,
+        pipeline_jobs,
+        project_id=project_id,
+        default_branch=default_branch,
+        job_name=intake_job,
+        require_manual=True,
+        allowed_statuses=frozenset({"success"}),
+        expected_job_id=job_id,
+        expected_actor=expected_actor,
+        expected_actor_id=expected_actor_id,
+    )
+    return {
+        "id": validated_job["id"],
+        "pipeline_id": pipeline["id"],
+        "actor": {"id": user["id"], "login": user["username"]},
+    }
+
+
+def _handoff_submission_url(repository, *, provider=PROVIDER_GITHUB, gitlab_server_url=None):
+    if provider == PROVIDER_GITLAB:
+        return gitlab_submission_url(
+            repository, server_url=gitlab_server_url or GITLAB_DEFAULT_SERVER
+        )
+    return f"https://github.com/{repository}/actions/workflows/submit-review.yml"
+
+
+def validate_handoff_receipt(
+    folder: Path,
+    *,
+    receiver,
+    repository,
+    reviewed_run,
+    reviewed_digests,
+    provider: str = PROVIDER_GITHUB,
+    gitlab_server_url: str | None = None,
+    intake_job: str | None = None,
+):
     """Authenticate receipt identity and checksum before composing a successor."""
-    url = f"https://github.com/{repository}/actions/workflows/submit-review.yml"
-    meta, payload, _ = _read_receipt(folder, reviewed_run, reviewed_digests, url)
+    url = _handoff_submission_url(
+        repository, provider=provider, gitlab_server_url=gitlab_server_url
+    )
+    meta, payload, _ = _read_receipt(
+        folder,
+        reviewed_run,
+        reviewed_digests,
+        url,
+        gitlab_server_url=gitlab_server_url,
+        intake_job=intake_job,
+    )
     if (
         meta["workflow_run_id"] != str(receiver["id"])
         or meta["actor_id"] != str(receiver["actor"]["id"])
         or meta["actor"] != receiver["actor"]["login"]
     ):
         raise ValueError("The review receipt identity does not match the receiver.")
+    if provider == PROVIDER_GITLAB and (
+        "pipeline_id" in receiver and meta.get("pipeline_id") != str(receiver["pipeline_id"])
+    ):
+        raise ValueError("The review receipt pipeline ID does not match the receiver.")
     return payload
 
 
-def check_revision(original, current, receipt, *, receiver, repository):
+def check_revision(
+    original,
+    current,
+    receipt,
+    *,
+    receiver,
+    repository,
+    provider: str = PROVIDER_GITHUB,
+    gitlab_server_url: str | None = None,
+    intake_job: str | None = None,
+):
     """Check that a receipt is eligible; return None if it was already applied."""
     first = verify_run(original)
     latest = verify_run(current)
@@ -118,6 +198,9 @@ def check_revision(original, current, receipt, *, receiver, repository):
                 repository=repository,
                 reviewed_run=first.id,
                 reviewed_digests={previous["review"]["run_sha256"]},
+                provider=provider,
+                gitlab_server_url=gitlab_server_url,
+                intake_job=intake_job,
             )
             return None
     validate_handoff_receipt(
@@ -126,15 +209,37 @@ def check_revision(original, current, receipt, *, receiver, repository):
         repository=repository,
         reviewed_run=first.id,
         reviewed_digests=digests,
+        provider=provider,
+        gitlab_server_url=gitlab_server_url,
+        intake_job=intake_job,
     )
     return revision + 1
 
 
 def compose_mock_revision(
-    original, current, output, receipt, *, receiver, repository, public_run_url=None
+    original,
+    current,
+    output,
+    receipt,
+    *,
+    receiver,
+    repository,
+    public_run_url=None,
+    provider: str = PROVIDER_GITHUB,
+    gitlab_server_url: str | None = None,
+    intake_job: str | None = None,
 ):
     """Pass a new verified receipt to Verifier; return None for an exact replay."""
-    revision = check_revision(original, current, receipt, receiver=receiver, repository=repository)
+    revision = check_revision(
+        original,
+        current,
+        receipt,
+        receiver=receiver,
+        repository=repository,
+        provider=provider,
+        gitlab_server_url=gitlab_server_url,
+        intake_job=intake_job,
+    )
     if revision is None:
         return None
     compose(
@@ -144,7 +249,11 @@ def compose_mock_revision(
         revision=revision,
         previous_run=current if revision > 2 else None,
         public_run_url=public_run_url,
-        submission_workflow=f"https://github.com/{repository}/actions/workflows/submit-review.yml",
+        submission_workflow=_handoff_submission_url(
+            repository, provider=provider, gitlab_server_url=gitlab_server_url
+        ),
+        gitlab_server_url=gitlab_server_url if provider == PROVIDER_GITLAB else None,
+        intake_job=intake_job if provider == PROVIDER_GITLAB else None,
     )
     return revision
 
