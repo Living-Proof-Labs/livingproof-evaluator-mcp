@@ -122,6 +122,8 @@ def _write_gitlab_receipt(
     context: dict[str, str],
     job: dict,
     review_payload: dict[str, str],
+    *,
+    intake_job: str = gitlab_ci.GITLAB_DEFAULT_INTAKE_JOB,
 ) -> None:
     folder.mkdir()
     assert submit_review.receive_gitlab(
@@ -130,6 +132,7 @@ def _write_gitlab_receipt(
         folder,
         job=job,
         pipeline_jobs=[job],
+        intake_job=intake_job,
     )
 
 
@@ -722,6 +725,7 @@ def test_gitlab_history_overlay_publication_and_store_defaults(
             "verdict": "ADVISORY",
             "rationale": "Advisory review from GitLab.",
         },
+        intake_job="review-intake",
     )
     bundle_dir = tmp_path / "r2-bundle"
     r2_results = bundle_dir / f"livingproof-results-{run_id}-r2" / "runs" / run_id
@@ -847,6 +851,7 @@ def test_gitlab_history_overlay_publication_and_store_defaults(
             "verdict": "ADVISORY",
             "rationale": "Second advisory.",
         },
+        intake_job="review-intake",
     )
     compose(
         saved,
