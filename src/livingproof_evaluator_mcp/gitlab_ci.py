@@ -428,6 +428,8 @@ def safe_extract_zip(archive: Path, target: Path) -> None:
             expected_type = stat.S_IFDIR if is_dir else stat.S_IFREG
             if mode_type not in (0, expected_type):
                 raise ValueError("Unsafe results archive member type.")
+            if is_dir and info.file_size != 0:
+                raise ValueError("Unsafe results archive directory entry.")
             if info.file_size > _MAX_ZIP_FILE_BYTES:
                 raise ValueError("Results archive member exceeded the size limit.")
             folded = relative.casefold()
@@ -435,15 +437,15 @@ def safe_extract_zip(archive: Path, target: Path) -> None:
                 raise ValueError("Duplicate results archive member.")
             seen_casefold[folded] = relative
             if is_dir:
-                if relative in seen_files:
+                if folded in seen_files:
                     raise ValueError("Colliding results archive member.")
-                seen_dirs.add(relative)
+                seen_dirs.add(folded)
             else:
-                if relative in seen_dirs:
+                if folded in seen_dirs:
                     raise ValueError("Colliding results archive member.")
-                seen_files.add(relative)
+                seen_files.add(folded)
             for depth in range(1, len(parts)):
-                parent = "/".join(parts[:depth])
+                parent = "/".join(parts[:depth]).casefold()
                 if parent in seen_files:
                     raise ValueError("Colliding results archive member.")
                 seen_dirs.add(parent)
@@ -920,20 +922,20 @@ def load_gitlab_default_branch_history(
     if output.exists() or output.is_symlink():
         raise ValueError("Use a new output directory for GitLab history.")
     runs_root = output / "runs"
-    runs_root.mkdir(parents=True)
     seen: set[str] = set()
     snap_pattern = re.compile(rf"{re.escape(prefix)}([0-9a-f-]+)-r1")
-    pipelines = sorted(
-        (
-            item
-            for item in store.list_pipelines(ref=branch, status="success")
-            if _positive_int(item.get("id")) is not None
-        ),
-        key=lambda item: int(item["id"]),
-        reverse=True,
-    )
     found_any = False
     try:
+        runs_root.mkdir(parents=True)
+        pipelines = sorted(
+            (
+                item
+                for item in store.list_pipelines(ref=branch, status="success")
+                if _positive_int(item.get("id")) is not None
+            ),
+            key=lambda item: int(item["id"]),
+            reverse=True,
+        )
         with TemporaryDirectory() as tmp:
             for pipeline in pipelines:
                 if len(seen) > limit:

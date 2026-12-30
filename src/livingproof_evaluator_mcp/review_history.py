@@ -363,20 +363,24 @@ def _overlay_gitlab_revisions(
                     raise ReviewHistoryError(
                         f"Accepted GitLab snapshot {child.name} has no matching retained report."
                     )
-                _validate_reviewed_revision(baseline, candidate)
-                if rank <= baseline.manifest.get("revision", 1):
+                baseline_revision = baseline.manifest.get("revision", 1)
+                if rank < baseline_revision:
                     continue
+                if rank > baseline_revision:
+                    _validate_reviewed_revision(baseline, candidate)
                 candidates_by_run.setdefault(run_id, {})[state] = saved
 
         for run_id in baseline_ids:
             target = output_dir / "runs" / run_id
             found = candidates_by_run.get(run_id)
             if found:
-                winner = select_latest_snapshot(run_id, found)
-                shutil.copytree(found[winner], target)
-                overlaid.append(run_id)
-            else:
-                shutil.copytree(results_dir / "runs" / run_id, target)
+                baseline_state = snapshot(results_dir / "runs" / run_id)
+                winner = select_latest_snapshot(run_id, [baseline_state, *found])
+                if winner != baseline_state:
+                    shutil.copytree(found[winner], target)
+                    overlaid.append(run_id)
+                    continue
+            shutil.copytree(results_dir / "runs" / run_id, target)
 
     source = None
     default_branch = getattr(store, "default_branch", None)
