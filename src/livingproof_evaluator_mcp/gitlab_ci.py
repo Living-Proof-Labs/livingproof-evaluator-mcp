@@ -6,6 +6,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
+import stat
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -13,6 +15,7 @@ from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from hashlib import file_digest
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 from zipfile import ZipFile
 
@@ -29,6 +32,10 @@ MAX_HISTORY_LIMIT = 20
 _MAX_API_PAGES = 20
 _MAX_ARTIFACT_BYTES = 256 * 1024 * 1024
 _MAX_JSON_BYTES = 16 * 1024 * 1024
+_MAX_ZIP_ENTRIES = 10_000
+_MAX_ZIP_FILE_BYTES = 128 * 1024 * 1024
+_MAX_ZIP_TOTAL_BYTES = 512 * 1024 * 1024
+_ZIP_CHUNK_BYTES = 64 * 1024
 
 _ID = re.compile(r"[1-9][0-9]*")
 _SEGMENT = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._-]{0,254})")
@@ -40,20 +47,44 @@ _GITHUB_SUBMISSION_URL = re.compile(
 _SHA = re.compile(r"[0-9a-fA-F]{40,64}")
 
 
+def require_provider(provider: str) -> str:
+    """Validate an explicit provider name instead of silently defaulting to GitHub."""
+    if provider not in PROVIDERS:
+        raise ValueError(
+            f"Unsupported provider {provider!r}; expected one of {', '.join(PROVIDERS)}."
+        )
+    return provider
+
+
 def detect_provider(context: Mapping[str, str] | None = None) -> str:
     """Return ``gitlab`` inside a GitLab CI job, otherwise ``github``."""
     env = os.environ if context is None else context
     return PROVIDER_GITLAB if env.get("GITLAB_CI") == "true" else PROVIDER_GITHUB
 
 
+def _has_unsafe_url_chars(value: str) -> bool:
+    return any(c.isspace() or c == "\\" or not c.isprintable() for c in value)
+
+
 def validate_gitlab_server_url(url: str) -> str:
-    """Validate and normalize an HTTPS GitLab server origin without path or query."""
-    if not isinstance(url, str) or not url or any(c.isspace() or c == "\\" for c in url):
+    """Validate an HTTPS GitLab server origin without path, query, or fragment."""
+    if (
+        not isinstance(url, str)
+        or not url
+        or _has_unsafe_url_chars(url)
+        or "?" in url
+        or "#" in url
+        or url.endswith("/")
+    ):
         raise ValueError(
             "Specify an HTTPS GitLab server origin such as https://gitlab.com "
             "(no trailing slash, path, query, or fragment)."
         )
     parsed = urllib.parse.urlsplit(url)
+    try:
+        _ = parsed.port
+    except ValueError as exc:
+        raise ValueError("Specify a valid port in the HTTPS GitLab server origin.") from exc
     if (
         parsed.scheme != "https"
         or not parsed.hostname
@@ -62,7 +93,6 @@ def validate_gitlab_server_url(url: str) -> str:
         or parsed.path not in ("", "/")
         or parsed.query
         or parsed.fragment
-        or url.endswith("/")
     ):
         raise ValueError(
             "Specify an HTTPS GitLab server origin such as https://gitlab.com "
@@ -81,7 +111,7 @@ def _valid_gitlab_segment(segment: str) -> bool:
 
 def validate_gitlab_project_path(path: str) -> str:
     """Validate a GitLab project path including optional nested subgroups."""
-    if not isinstance(path, str) or not path or any(c.isspace() or c == "\\" for c in path):
+    if not isinstance(path, str) or not path or _has_unsafe_url_chars(path):
         raise ValueError(
             "Specify a GitLab project path such as group/project or group/subgroup/project."
         )
@@ -122,14 +152,14 @@ def gitlab_submission_url(
     if pipeline_id is None:
         return f"{origin}/{path}/-/pipelines/new"
     target = str(pipeline_id)
-    if not _ID.fullmatch(target):
+    if isinstance(pipeline_id, bool) or not _ID.fullmatch(target):
         raise ValueError("Specify a positive integer GitLab pipeline ID or omit it.")
     return f"{origin}/{path}/-/pipelines/{target}"
 
 
 def parse_submission_url(url: str, *, gitlab_server_url: str | None = None) -> dict[str, str]:
     """Parse a configured GitHub workflow URL or GitLab review pipeline URL."""
-    if not isinstance(url, str) or not url or any(c.isspace() or c == "\\" for c in url):
+    if not isinstance(url, str) or not url or _has_unsafe_url_chars(url):
         raise ValueError(
             "Specify an HTTPS GitHub URL for the report owner's submit-review.yml "
             "or a GitLab review pipeline URL."
@@ -147,7 +177,7 @@ def parse_submission_url(url: str, *, gitlab_server_url: str | None = None) -> d
         else GITLAB_DEFAULT_SERVER
     )
     prefix = origin + "/"
-    if url.startswith(prefix):
+    if url.startswith(prefix) and "?" not in url and "#" not in url:
         rest = url[len(prefix) :]
         parts = rest.split("/-/pipelines/")
         if len(parts) == 2:
@@ -158,12 +188,15 @@ def parse_submission_url(url: str, *, gitlab_server_url: str | None = None) -> d
                 pass
             else:
                 if target == "new" or _ID.fullmatch(target):
-                    return {
+                    result = {
                         "provider": PROVIDER_GITLAB,
                         "server_url": origin,
                         "repository": project_path,
                         "url": url,
                     }
+                    if target != "new":
+                        result["pipeline_id"] = target
+                    return result
     raise ValueError(
         "Specify an HTTPS GitHub URL for the report owner's submit-review.yml "
         "or a GitLab review pipeline URL."
@@ -173,6 +206,16 @@ def parse_submission_url(url: str, *, gitlab_server_url: str | None = None) -> d
 def _positive_int(value: Any) -> int | None:
     if type(value) is int and value >= 1:
         return value
+    return None
+
+
+def _positive_id_str(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if type(value) is int:
+        return value if value >= 1 else None
+    if isinstance(value, str) and _ID.fullmatch(value):
+        return int(value)
     return None
 
 
@@ -195,7 +238,7 @@ def is_first_job_attempt(
         or not isinstance(job_name, str)
         or not job_name
         or pipeline_id is None
-        or job.get("retried") is True
+        or job.get("retried") is not False
     ):
         return False
     if isinstance(pipeline_jobs, (str, bytes)) or not pipeline_jobs:
@@ -207,20 +250,25 @@ def is_first_job_attempt(
         entry_id = _positive_int(entry.get("id"))
         entry_name = entry.get("name")
         entry_pipeline = entry.get("pipeline")
-        entry_pipeline_id = (
-            _positive_int(entry_pipeline.get("id"))
-            if isinstance(entry_pipeline, Mapping)
-            else pipeline_id
-        )
+        if entry_pipeline is None:
+            entry_pipeline_id = pipeline_id
+        elif isinstance(entry_pipeline, Mapping):
+            entry_pipeline_id = _positive_int(entry_pipeline.get("id"))
+            if entry_pipeline_id is None:
+                return False
+        else:
+            return False
         if entry_id is None:
             if entry_name == job_name:
                 return False
             continue
+        if entry_name == job_name and not isinstance(entry.get("retried"), bool):
+            return False
         if entry_id == job_id:
             if (
                 entry_name != job_name
                 or entry_pipeline_id != pipeline_id
-                or entry.get("retried") is True
+                or entry.get("retried") is not False
             ):
                 return False
             matches += 1
@@ -244,6 +292,7 @@ def validate_gitlab_job(
     expected_sha: str | None = None,
     expected_actor: str | None = None,
     expected_actor_id: str | int | None = None,
+    check_first_attempt: bool = True,
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
     """Validate a GitLab CI job and its pipeline against trusted-run rules."""
     if not isinstance(job, Mapping) or pipeline_jobs is None:
@@ -253,7 +302,7 @@ def validate_gitlab_job(
         )
     if not default_branch or not valid_gitlab_job_name(job_name):
         raise ValueError("Specify the default branch and a valid GitLab job name.")
-    expected_project = _positive_int(int(project_id)) if _ID.fullmatch(str(project_id)) else None
+    expected_project = _positive_id_str(project_id)
     job_id = _positive_int(job.get("id"))
     if expected_project is None or job_id is None:
         raise ValueError("GitLab project ID and job ID must be positive integers.")
@@ -264,22 +313,22 @@ def validate_gitlab_job(
     if job.get("tag") is not False:
         raise ValueError("GitLab tag pipelines are not eligible for trusted review runs.")
     if job.get("ref") != default_branch:
-        raise ValueError(
-            f"Use the default branch {default_branch!r}; got ref {job.get('ref')!r}."
-        )
+        raise ValueError(f"Use the default branch {default_branch!r}; got ref {job.get('ref')!r}.")
     if job.get("status") not in allowed_statuses:
         raise ValueError(
             f"GitLab job status {job.get('status')!r} is not eligible "
             f"(expected one of {sorted(allowed_statuses)})."
         )
-    if require_manual and "when" in job and job.get("when") != "manual":
-        raise ValueError("GitLab review intake must be a manual job on the default branch.")
+    if require_manual and job.get("when") != "manual":
+        raise ValueError(
+            "GitLab review intake must be a manual job ('when': 'manual') on the default branch."
+        )
 
     pipeline = job.get("pipeline")
     if not isinstance(pipeline, Mapping):
-        raise ValueError("GitLab job is missing pipeline metadata.")
+        raise TypeError("GitLab job is missing pipeline metadata.")
     pipeline_id = _positive_int(pipeline.get("id"))
-    if pipeline_id is None or pipeline.get("project_id") != expected_project:
+    if pipeline_id is None or _positive_int(pipeline.get("project_id")) != expected_project:
         raise ValueError("GitLab job pipeline does not belong to this project.")
     if expected_pipeline_id is not None and str(pipeline_id) != str(expected_pipeline_id):
         raise ValueError("GitLab job pipeline ID does not match the running pipeline.")
@@ -295,38 +344,50 @@ def validate_gitlab_job(
             "(merge request, schedule, trigger, and child pipelines are rejected)."
         )
     if expected_source is not None and source != expected_source:
-        raise ValueError(
-            f"GitLab pipeline source {source!r} does not match {expected_source!r}."
-        )
+        raise ValueError(f"GitLab pipeline source {source!r} does not match {expected_source!r}.")
     pipeline_sha = pipeline.get("sha")
     if expected_sha is not None and (
         not isinstance(pipeline_sha, str)
         or not _SHA.fullmatch(pipeline_sha)
+        or not isinstance(expected_sha, str)
+        or not _SHA.fullmatch(expected_sha)
         or pipeline_sha.casefold() != expected_sha.casefold()
     ):
         raise ValueError("GitLab pipeline commit SHA does not match the running job SHA.")
     commit = job.get("commit")
-    if (
-        isinstance(commit, Mapping)
-        and "id" in commit
-        and isinstance(pipeline_sha, str)
-        and commit.get("id") != pipeline_sha
-    ):
-        raise ValueError("GitLab job commit does not match its pipeline SHA.")
+    if isinstance(commit, Mapping) and "id" in commit:
+        commit_id = commit.get("id")
+        if (
+            not isinstance(commit_id, str)
+            or not _SHA.fullmatch(commit_id)
+            or not isinstance(pipeline_sha, str)
+            or not _SHA.fullmatch(pipeline_sha)
+            or commit_id.casefold() != pipeline_sha.casefold()
+        ):
+            raise ValueError("GitLab job commit does not match its pipeline SHA.")
 
     user = job.get("user")
     if not isinstance(user, Mapping):
-        raise ValueError("GitLab job is missing the user who started it.")
+        raise TypeError("GitLab job is missing the user who started it.")
     actor_id = _positive_int(user.get("id"))
     actor = user.get("username")
-    if actor_id is None or not valid_gitlab_username(str(actor or "")):
+    if actor_id is None or not isinstance(actor, str) or not valid_gitlab_username(actor):
         raise ValueError("GitLab must identify a valid user account for the job.")
     if expected_actor_id is not None and str(actor_id) != str(expected_actor_id):
         raise ValueError("GitLab job user ID does not match GITLAB_USER_ID.")
     if expected_actor is not None and actor != expected_actor:
         raise ValueError("GitLab job username does not match GITLAB_USER_LOGIN.")
 
-    if not is_first_job_attempt(job, pipeline_jobs):
+    pipeline_user = pipeline.get("user")
+    if require_manual and isinstance(pipeline_user, Mapping):
+        pu_id = _positive_int(pipeline_user.get("id"))
+        pu_name = pipeline_user.get("username")
+        if pu_id != actor_id or pu_name != actor:
+            raise ValueError(
+                "GitLab pipeline creator does not match the user who started the review job."
+            )
+
+    if check_first_attempt and not is_first_job_attempt(job, pipeline_jobs):
         raise ValueError(
             "Use the first attempt of the GitLab review job; retried jobs are rejected."
         )
@@ -335,22 +396,83 @@ def validate_gitlab_job(
 
 
 def safe_extract_zip(archive: Path, target: Path) -> None:
-    """Extract ``archive`` into ``target`` after rejecting unsafe or duplicate members."""
+    """Safely extract ``archive`` into ``target`` with type, collision, and size limits."""
+    target_root = target.resolve()
+    seen_files: set[str] = set()
+    seen_dirs: set[str] = set()
+    seen_casefold: dict[str, str] = {}
+    total_bytes = 0
+
     with ZipFile(archive) as payload:
-        names = payload.namelist()
-        for info in payload.infolist():
-            relative = info.filename.rstrip("/")
+        infos = payload.infolist()
+        if len(infos) > _MAX_ZIP_ENTRIES:
+            raise ValueError("Results archive contains too many entries.")
+        for info in infos:
+            if info.orig_filename != info.filename:
+                raise ValueError("Unsafe results archive member.")
+            raw_name = info.filename
+            is_dir = info.is_dir()
+            relative = raw_name.rstrip("/") if is_dir else raw_name
             if (
                 not relative
+                or relative.startswith("/")
                 or "\\" in relative
                 or ":" in relative
-                or any(part in {"", ".", ".."} for part in relative.split("/"))
-                or (info.external_attr >> 16) & 0o170000 == 0o120000
+                or not all(ch.isprintable() for ch in relative)
             ):
                 raise ValueError("Unsafe results archive member.")
-        if len(names) != len(set(names)):
-            raise ValueError("Duplicate results archive member.")
-        payload.extractall(target)
+            parts = relative.split("/")
+            if any(part in {"", ".", ".."} for part in parts):
+                raise ValueError("Unsafe results archive member.")
+            mode_type = stat.S_IFMT(info.external_attr >> 16)
+            expected_type = stat.S_IFDIR if is_dir else stat.S_IFREG
+            if mode_type not in (0, expected_type):
+                raise ValueError("Unsafe results archive member type.")
+            if info.file_size > _MAX_ZIP_FILE_BYTES:
+                raise ValueError("Results archive member exceeded the size limit.")
+            folded = relative.casefold()
+            if folded in seen_casefold:
+                raise ValueError("Duplicate results archive member.")
+            seen_casefold[folded] = relative
+            if is_dir:
+                if relative in seen_files:
+                    raise ValueError("Colliding results archive member.")
+                seen_dirs.add(relative)
+            else:
+                if relative in seen_dirs:
+                    raise ValueError("Colliding results archive member.")
+                seen_files.add(relative)
+            for depth in range(1, len(parts)):
+                parent = "/".join(parts[:depth])
+                if parent in seen_files:
+                    raise ValueError("Colliding results archive member.")
+                seen_dirs.add(parent)
+
+        for info in infos:
+            is_dir = info.is_dir()
+            relative = info.filename.rstrip("/") if is_dir else info.filename
+            destination = (target_root / relative).resolve()
+            if not destination.is_relative_to(target_root):
+                raise ValueError("Unsafe results archive member.")
+            if is_dir:
+                destination.mkdir(parents=True, exist_ok=True)
+                continue
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            member_bytes = 0
+            try:
+                with payload.open(info, "r") as src, destination.open("xb") as dst:
+                    while chunk := src.read(_ZIP_CHUNK_BYTES):
+                        member_bytes += len(chunk)
+                        total_bytes += len(chunk)
+                        if member_bytes > _MAX_ZIP_FILE_BYTES:
+                            raise ValueError("Results archive member exceeded the size limit.")
+                        if total_bytes > _MAX_ZIP_TOTAL_BYTES:
+                            raise ValueError("Results archive exceeded the unpacked size limit.")
+                        dst.write(chunk)
+            except Exception:
+                if destination.exists():
+                    destination.unlink()
+                raise
 
 
 def gitlab_auth_headers(context: Mapping[str, str] | None = None) -> dict[str, str]:
@@ -380,15 +502,24 @@ class _SafeHttpsRedirectHandler(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         old = urllib.parse.urlsplit(req.full_url)
         new = urllib.parse.urlsplit(newurl)
-        if new.scheme != "https" or not new.hostname or new.username or new.password:
+        if (
+            new.scheme != "https"
+            or not new.hostname
+            or new.username is not None
+            or new.password is not None
+        ):
             raise ValueError("Refusing non-HTTPS redirect from GitLab API.")
         redirected = super().redirect_request(req, fp, code, msg, headers, newurl)
         if redirected is None:
             return None
         if (old.scheme, old.netloc.casefold()) != (new.scheme, new.netloc.casefold()):
-            for header_name in ("Private-token", "Job-token", "Authorization"):
-                redirected.remove_header(header_name)
-                redirected.unredirected_hdrs.pop(header_name, None)
+            strip = {"private-token", "job-token", "authorization"}
+            for name in list(redirected.headers):
+                if name.casefold() in strip:
+                    redirected.remove_header(name)
+            for name in list(redirected.unredirected_hdrs):
+                if name.casefold() in strip:
+                    del redirected.unredirected_hdrs[name]
         return redirected
 
 
@@ -397,10 +528,33 @@ def _default_urlopen(request: urllib.request.Request, timeout: int = 30):
     return opener.open(request, timeout=timeout)
 
 
+def _require_https_url(url: str) -> None:
+    if not isinstance(url, str) or _has_unsafe_url_chars(url):
+        raise ValueError("Refusing unsafe GitLab API URL.")
+    parsed = urllib.parse.urlsplit(url)
+    if (
+        parsed.scheme != "https"
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+    ):
+        raise ValueError("Refusing non-HTTPS GitLab API URL.")
+
+
 def _validate_api_v4_url(api_v4_url: str, server_url: str | None = None) -> str:
-    if not isinstance(api_v4_url, str) or not api_v4_url or any(c.isspace() for c in api_v4_url):
+    if (
+        not isinstance(api_v4_url, str)
+        or not api_v4_url
+        or _has_unsafe_url_chars(api_v4_url)
+        or "?" in api_v4_url
+        or "#" in api_v4_url
+    ):
         raise ValueError("Specify an HTTPS GitLab API v4 URL such as https://gitlab.com/api/v4.")
     parsed = urllib.parse.urlsplit(api_v4_url)
+    try:
+        _ = parsed.port
+    except ValueError as exc:
+        raise ValueError("Specify a valid port in the GitLab API v4 URL.") from exc
     normalized = api_v4_url.rstrip("/")
     if (
         parsed.scheme != "https"
@@ -409,6 +563,7 @@ def _validate_api_v4_url(api_v4_url: str, server_url: str | None = None) -> str:
         or parsed.password is not None
         or parsed.query
         or parsed.fragment
+        or ".." in parsed.path.split("/")
         or not normalized.endswith("/api/v4")
     ):
         raise ValueError("Specify an HTTPS GitLab API v4 URL such as https://gitlab.com/api/v4.")
@@ -420,6 +575,7 @@ def _validate_api_v4_url(api_v4_url: str, server_url: str | None = None) -> str:
 
 
 def _gitlab_get_json(url: str, headers: Mapping[str, str]) -> tuple[Any, str]:
+    _require_https_url(url)
     request = urllib.request.Request(url, headers={**headers, "Accept": "application/json"})
     try:
         with _default_urlopen(request) as response:
@@ -438,6 +594,7 @@ def _gitlab_get_json(url: str, headers: Mapping[str, str]) -> tuple[Any, str]:
 
 
 def _gitlab_get_bytes(url: str, headers: Mapping[str, str]) -> bytes:
+    _require_https_url(url)
     request = urllib.request.Request(url, headers=dict(headers))
     try:
         with _default_urlopen(request) as response:
@@ -462,7 +619,7 @@ def _is_expired(job: Mapping[str, Any], *, now: datetime | None = None) -> bool:
     if not expires:
         return False
     try:
-        stamp = datetime.fromisoformat(str(expires).replace("Z", "+00:00"))
+        stamp = datetime.fromisoformat(str(expires))
     except ValueError:
         return True
     if stamp.tzinfo is None:
@@ -506,16 +663,16 @@ class GitLabStore:
         )
         if not valid_gitlab_job_name(intake_job) or not valid_gitlab_job_name(producer_job):
             raise ValueError("Specify valid GitLab job names for producer and intake jobs.")
+        if intake_job == producer_job:
+            raise ValueError("GitLab producer and intake jobs must have distinct names.")
         self.intake_job = intake_job
         self.producer_job = producer_job
-        self._project_id = (
-            _positive_int(int(project_id))
-            if project_id is not None and _ID.fullmatch(str(project_id))
-            else None
-        )
-        if project_id is not None and self._project_id is None:
+        self._expected_project_id = _positive_id_str(project_id) if project_id is not None else None
+        if project_id is not None and self._expected_project_id is None:
             raise ValueError("GitLab project ID must be a positive integer.")
-        self._default_branch = default_branch
+        self._project_id: int | None = None
+        self._expected_default_branch = default_branch or None
+        self._default_branch: str | None = None
         self._auth_headers = dict(auth_headers) if auth_headers is not None else None
         self._json_fetcher = json_fetcher or _gitlab_get_json
         self._bytes_fetcher = bytes_fetcher or _gitlab_get_bytes
@@ -529,9 +686,11 @@ class GitLabStore:
         return self._auth_headers
 
     def _project_key(self) -> str:
-        return str(self._project_id) if self._project_id is not None else urllib.parse.quote(
-            self.repo, safe=""
-        )
+        if self._project_id is not None:
+            return str(self._project_id)
+        if self._expected_project_id is not None:
+            return str(self._expected_project_id)
+        return urllib.parse.quote(self.repo, safe="")
 
     def _get_json(self, path: str) -> tuple[Any, str]:
         url = f"{self.api_v4_url}/{path.lstrip('/')}"
@@ -544,48 +703,74 @@ class GitLabStore:
         items: list[Any] = []
         separator = "&" if "?" in path else "?"
         page = 1
-        for _ in range(_MAX_API_PAGES):
+        for page_index in range(_MAX_API_PAGES):
             payload, next_page = self._get_json(f"{path}{separator}per_page=100&page={page}")
             if not isinstance(payload, list):
-                raise ValueError("Expected a JSON list from the GitLab API.")
+                raise TypeError("Expected a JSON list from the GitLab API.")
             items.extend(payload)
-            if not next_page or not _ID.fullmatch(next_page) or int(next_page) <= page:
-                break
+            if not next_page:
+                return items
+            if not _ID.fullmatch(next_page) or int(next_page) <= page:
+                raise ValueError("GitLab API returned an invalid X-Next-Page header.")
+            if page_index == _MAX_API_PAGES - 1:
+                raise ValueError(
+                    "GitLab API pagination exceeded the safety page limit; "
+                    "cannot verify complete pipeline or job history."
+                )
             page = int(next_page)
-        return items
+        raise ValueError("GitLab API pagination exceeded the safety page limit.")
 
     def project_info(self) -> dict[str, Any]:
+        """Fetch and verify GitLab project identity and default branch."""
         if self._project_cache is None:
             info, _ = self._get_json(f"projects/{self._project_key()}")
             if not isinstance(info, dict):
                 raise ValueError(f"Could not read GitLab project metadata for {self.repo}.")
+            actual_id = _positive_int(info.get("id"))
+            actual_path = info.get("path_with_namespace")
+            actual_branch = info.get("default_branch")
+            if actual_id is None:
+                raise ValueError(f"Could not determine GitLab project ID for {self.repo}.")
+            if self._expected_project_id is not None and actual_id != self._expected_project_id:
+                raise ValueError(
+                    f"GitLab project ID {actual_id} does not match configured "
+                    f"{self._expected_project_id}."
+                )
+            if not isinstance(actual_path, str) or actual_path.casefold() != self.repo.casefold():
+                raise ValueError(
+                    f"GitLab project path {actual_path!r} does not match configured {self.repo!r}."
+                )
+            if not isinstance(actual_branch, str) or not actual_branch:
+                raise ValueError(f"Could not determine default branch for {self.repo}.")
+            if (
+                self._expected_default_branch is not None
+                and actual_branch != self._expected_default_branch
+            ):
+                raise ValueError(
+                    f"GitLab default branch {actual_branch!r} does not match configured "
+                    f"{self._expected_default_branch!r}."
+                )
             self._project_cache = info
-            if self._project_id is None and _positive_int(info.get("id")) is not None:
-                self._project_id = info["id"]
+            self._project_id = actual_id
+            self._default_branch = actual_branch
         return self._project_cache
 
     def project_id(self) -> int:
         if self._project_id is None:
-            info = self.project_info()
-            pid = _positive_int(info.get("id"))
-            if pid is None:
-                raise ValueError(f"Could not determine GitLab project ID for {self.repo}.")
-            self._project_id = pid
+            self.project_info()
+        assert self._project_id is not None
         return self._project_id
 
     def default_branch(self) -> str:
-        if not self._default_branch:
-            info = self.project_info()
-            branch = info.get("default_branch")
-            if not isinstance(branch, str) or not branch:
-                raise ValueError(f"Could not determine default branch for {self.repo}.")
-            self._default_branch = branch
+        if self._default_branch is None:
+            self.project_info()
+        assert self._default_branch is not None
         return self._default_branch
 
     def fetch_job(self, job_id: int | str) -> dict[str, Any]:
-        if not _ID.fullmatch(str(job_id)):
+        numeric = _positive_id_str(job_id)
+        if numeric is None:
             raise ValueError("GitLab job ID must be a positive integer.")
-        numeric = int(job_id)
         if numeric not in self._jobs:
             job, _ = self._get_json(f"projects/{self._project_key()}/jobs/{numeric}")
             if not isinstance(job, dict):
@@ -594,9 +779,9 @@ class GitLabStore:
         return self._jobs[numeric]
 
     def fetch_pipeline_jobs(self, pipeline_id: int | str) -> list[dict[str, Any]]:
-        if not _ID.fullmatch(str(pipeline_id)):
+        numeric = _positive_id_str(pipeline_id)
+        if numeric is None:
             raise ValueError("GitLab pipeline ID must be a positive integer.")
-        numeric = int(pipeline_id)
         if numeric not in self._pipeline_jobs:
             jobs = self._get_paginated(
                 f"projects/{self._project_key()}/pipelines/{numeric}/jobs?include_retried=true"
@@ -623,16 +808,23 @@ class GitLabStore:
 
     def trusted(self, job_id: int | str, job_name: str) -> bool:
         try:
+            project_id = self.project_id()
+            branch = self.default_branch()
             job = self.fetch_job(job_id)
-            pipeline_id = (job.get("pipeline") or {}).get("id")
-            if _positive_int(pipeline_id) is None:
+            pipeline = job.get("pipeline")
+            if not isinstance(pipeline, Mapping):
+                return False
+            pipeline_id = _positive_int(pipeline.get("id"))
+            if pipeline_id is None:
+                return False
+            if "status" in pipeline and pipeline.get("status") != "success":
                 return False
             pipeline_jobs = self.fetch_pipeline_jobs(pipeline_id)
             validate_gitlab_job(
                 job,
                 pipeline_jobs,
-                project_id=self.project_id(),
-                default_branch=self.default_branch(),
+                project_id=project_id,
+                default_branch=branch,
                 job_name=job_name,
                 require_manual=(job_name == self.intake_job),
                 allowed_statuses=frozenset({"success"}),
@@ -665,7 +857,7 @@ class GitLabStore:
                     continue
                 if name is not None and jname != name:
                     continue
-                descriptor = {
+                yield {
                     "id": jid,
                     "name": jname,
                     "expired": _is_expired(job),
@@ -678,23 +870,23 @@ class GitLabStore:
                     "job_name": jname,
                     "pipeline_source": (job.get("pipeline") or {}).get("source"),
                 }
-                yield descriptor
 
     def fetch_zip(self, artifact: Mapping[str, Any]) -> bytes:
-        job_id = int(artifact["id"])
-        if job_id < 1:
+        job_id = _positive_int(artifact.get("id"))
+        if job_id is None:
             raise ValueError("Invalid GitLab job artifact ID.")
         url = f"{self.api_v4_url}/projects/{self._project_key()}/jobs/{job_id}/artifacts"
         return self._bytes_fetcher(url, self._headers())
 
     def fetch(self, artifact: Mapping[str, Any], target: Path) -> None:
-        job_id = int(artifact["id"])
-        if job_id < 1 or target.exists():
+        job_id = _positive_int(artifact.get("id"))
+        if job_id is None or target.exists() or target.is_symlink():
             raise ValueError("Invalid or duplicate artifact download.")
         target.mkdir(parents=True)
         archive = target.parent / f"{job_id}.zip"
         try:
-            archive.write_bytes(self.fetch_zip(artifact))
+            with archive.open("xb") as handle:
+                handle.write(self.fetch_zip(artifact))
             if expected := artifact.get("digest"):
                 with archive.open("rb") as handle:
                     actual = "sha256:" + file_digest(handle, "sha256").hexdigest()
@@ -715,9 +907,6 @@ def load_gitlab_default_branch_history(
     limit: int = MAX_HISTORY_LIMIT,
 ) -> dict[str, Any]:
     """Load recent successful default-branch GitLab job artifacts into ``output``."""
-    import shutil
-    from tempfile import TemporaryDirectory
-
     from livingproof_results import rebuild_index, run_ids, verify_run
 
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= MAX_HISTORY_LIMIT:
@@ -728,79 +917,101 @@ def load_gitlab_default_branch_history(
     branch = store.default_branch()
     project_id = store.project_id()
 
-    if output.exists():
+    if output.exists() or output.is_symlink():
         raise ValueError("Use a new output directory for GitLab history.")
     runs_root = output / "runs"
     runs_root.mkdir(parents=True)
     seen: set[str] = set()
     snap_pattern = re.compile(rf"{re.escape(prefix)}([0-9a-f-]+)-r1")
     pipelines = sorted(
-        store.list_pipelines(ref=branch, status="success"),
-        key=lambda item: int(item.get("id", 0)),
+        (
+            item
+            for item in store.list_pipelines(ref=branch, status="success")
+            if _positive_int(item.get("id")) is not None
+        ),
+        key=lambda item: int(item["id"]),
         reverse=True,
     )
     found_any = False
-    with TemporaryDirectory() as tmp:
-        for pipeline in pipelines:
-            if len(seen) > limit:
-                break
-            pipeline_id = _positive_int(pipeline.get("id"))
-            if pipeline_id is None:
-                continue
-            pipeline_jobs = store.fetch_pipeline_jobs(pipeline_id)
-            eligible = [
-                job
-                for job in pipeline_jobs
-                if job.get("name") == target_job
-                and job.get("status") == "success"
-                and _has_archive_artifact(job)
-                and not _is_expired(job)
-            ]
-            for job in sorted(eligible, key=lambda item: int(item.get("id", 0)), reverse=True):
+    try:
+        with TemporaryDirectory() as tmp:
+            for pipeline in pipelines:
                 if len(seen) > limit:
                     break
-                try:
-                    validate_gitlab_job(
-                        job,
-                        pipeline_jobs,
-                        project_id=project_id,
-                        default_branch=branch,
-                        job_name=target_job,
-                        require_manual=False,
-                        allowed_statuses=frozenset({"success"}),
-                    )
-                except ValueError:
+                pipeline_id = _positive_int(pipeline.get("id"))
+                if pipeline_id is None:
                     continue
-                job_id = int(job["id"])
-                extracted = Path(tmp) / f"job-{job_id}"
-                try:
-                    store.fetch({"id": job_id}, extracted)
-                except (FileNotFoundError, OSError, ValueError) as exc:
-                    raise RuntimeError(
-                        f"History artifact for GitLab job {job_id} was listed but could not be "
-                        f"downloaded: {exc}"
-                    ) from exc
-                candidates: list[Path] = []
-                if (extracted / "runs").is_dir():
-                    candidates.append(extracted)
-                for child in sorted(extracted.iterdir()):
-                    if child.is_dir() and snap_pattern.fullmatch(child.name) and (
-                        child / "runs"
-                    ).is_dir():
-                        candidates.append(child)
-                for store_dir in candidates:
-                    for run_id in run_ids(store_dir):
-                        if run_id in seen:
+                pipeline_jobs = store.fetch_pipeline_jobs(pipeline_id)
+                eligible = [
+                    job
+                    for job in pipeline_jobs
+                    if job.get("name") == target_job
+                    and job.get("status") == "success"
+                    and _has_archive_artifact(job)
+                    and not _is_expired(job)
+                    and _positive_int(job.get("id")) is not None
+                ]
+                for job in sorted(eligible, key=lambda item: int(item["id"]), reverse=True):
+                    if len(seen) > limit:
+                        break
+                    try:
+                        validate_gitlab_job(
+                            job,
+                            pipeline_jobs,
+                            project_id=project_id,
+                            default_branch=branch,
+                            job_name=target_job,
+                            require_manual=False,
+                            allowed_statuses=frozenset({"success"}),
+                            check_first_attempt=False,
+                        )
+                    except ValueError:
+                        continue
+                    job_id = int(job["id"])
+                    extracted = Path(tmp) / f"job-{job_id}"
+                    try:
+                        store.fetch({"id": job_id}, extracted)
+                    except (FileNotFoundError, OSError, ValueError) as exc:
+                        raise RuntimeError(
+                            f"History artifact for GitLab job {job_id} was listed but could not "
+                            f"be downloaded: {exc}"
+                        ) from exc
+                    candidates: list[tuple[str | None, Path]] = []
+                    if (extracted / "runs").is_dir():
+                        candidates.append((None, extracted))
+                    for child in sorted(extracted.iterdir()):
+                        if not child.is_dir():
                             continue
-                        verify_run(store_dir / "runs" / run_id)
-                        shutil.copytree(store_dir / "runs" / run_id, runs_root / run_id)
-                        seen.add(run_id)
-                        found_any = True
-    if not found_any:
-        shutil.rmtree(output)
-        raise FileNotFoundError(
-            f"No default-branch history found for GitLab job {target_job!r} on {branch!r}."
-        )
+                        match = snap_pattern.fullmatch(child.name)
+                        if match and (child / "runs").is_dir():
+                            candidates.append((match.group(1), child))
+                    for expected_id, store_dir in candidates:
+                        for run_id in run_ids(store_dir):
+                            if len(seen) > limit:
+                                break
+                            if expected_id is not None and run_id != expected_id:
+                                raise ValueError(
+                                    "GitLab history snapshot directory does not match its run ID."
+                                )
+                            if run_id in seen:
+                                continue
+                            verified = verify_run(store_dir / "runs" / run_id)
+                            if verified.manifest.get("revision", 1) != 1:
+                                raise ValueError(
+                                    "GitLab baseline history must contain revision 1 snapshots."
+                                )
+                            shutil.copytree(store_dir / "runs" / run_id, runs_root / run_id)
+                            seen.add(run_id)
+                            found_any = True
+        if not found_any:
+            raise FileNotFoundError(
+                f"No default-branch history found for GitLab job {target_job!r} on {branch!r}."
+            )
+    except Exception:
+        if output.exists():
+            shutil.rmtree(output)
+        raise
+
     all_ids = sorted(seen)
     more_available = len(all_ids) > limit
     if more_available:

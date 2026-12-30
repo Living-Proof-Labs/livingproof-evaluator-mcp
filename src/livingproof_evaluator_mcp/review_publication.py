@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Build immutable review snapshots from authenticated GitHub Actions artifacts."""
+"""Build immutable review snapshots from authenticated CI artifacts."""
 
 import argparse
 import json
@@ -20,7 +20,9 @@ from livingproof_evaluator_mcp.gitlab_ci import (
     PROVIDER_GITLAB,
     PROVIDERS,
     GitLabStore,
+    _positive_int,
     gitlab_submission_url,
+    require_provider,
     safe_extract_zip,
 )
 from livingproof_evaluator_mcp.review_report import build
@@ -144,7 +146,9 @@ def receipt_identity(path, *, intake_job=None):
     )
     meta = json.loads((path / "accepted-review.json").read_bytes())
     payload.pop("dry_run", None)
-    return payload["request_id"], (payload, meta["actor_id"])
+    provider = meta.get("provider", PROVIDER_GITHUB)
+    server_url = meta.get("server_url", "")
+    return payload["request_id"], (payload, provider, server_url, meta["actor_id"])
 
 
 def is_replay(previous, request, content):
@@ -182,6 +186,8 @@ def _collect_gitlab_snapshots(
     intake_job,
     site_prefix,
 ):
+    if original_job == intake_job:
+        raise ValueError("GitLab producer and intake jobs must have distinct names.")
     pattern = re.compile(rf"{RESULTS}{re.escape(run_id)}-r([1-9][0-9]*)")
     verified = []
     for artifact in store.artifacts():
@@ -190,14 +196,20 @@ def _collect_gitlab_snapshots(
         job_name = artifact.get("job_name") or artifact.get("name")
         if job_name not in (original_job, intake_job):
             continue
-        job_id = (artifact.get("workflow_run") or {}).get("id") or artifact.get("id")
-        if not job_id or not store.trusted(job_id, job_name):
+        artifact_id = _positive_int(artifact.get("id"))
+        run_meta = artifact.get("workflow_run") or {}
+        run_job_id = _positive_int(run_meta.get("id")) if "id" in run_meta else artifact_id
+        if artifact_id is None or run_job_id != artifact_id:
+            raise ValueError("GitLab artifact ID does not match its workflow_run ID.")
+        if not store.trusted(artifact_id, job_name):
             continue
-        folder = output / "downloads" / str(artifact["id"])
+        folder = output / "downloads" / str(artifact_id)
         store.fetch(artifact, folder)
         candidates_in_job = []
         root_run = folder / "runs" / run_id
-        if job_name == original_job and (root_run / "run.json").is_file():
+        root_present = job_name == original_job and (root_run / "run.json").is_file()
+        named_r1_present = False
+        if root_present:
             candidates_in_job.append((1, root_run, None))
         for child in sorted(folder.iterdir()):
             if not child.is_dir():
@@ -212,6 +224,10 @@ def _collect_gitlab_snapshots(
             saved = child / "runs" / run_id
             if not (saved / "run.json").is_file():
                 continue
+            if rank == 1:
+                if root_present or named_r1_present:
+                    raise ValueError("Duplicate revision 1 snapshot in GitLab job archive.")
+                named_r1_present = True
             site_dir = folder / f"{site_prefix}{run_id}-r{rank}"
             if rank > 1 and not site_dir.is_dir():
                 raise ValueError("Accepted snapshot has no retained report.")
@@ -304,6 +320,8 @@ def prepare(
         if snapshot(folder / run_id / "runs" / run_id) != current:
             raise ValueError("Published report does not match the accepted Results snapshot.")
         prior = folder / "_receipts"
+        if prior.is_symlink() or not prior.is_dir():
+            raise ValueError("Unsafe review chain.")
         if any(path.is_symlink() for path in prior.rglob("*")):
             raise ValueError("Unsafe review chain.")
         shutil.copytree(prior, receipts)
@@ -359,7 +377,8 @@ def main():
     parser.add_argument("--intake-job", default=GITLAB_DEFAULT_INTAKE_JOB)
     parser.add_argument("--producer-job", default=GITLAB_DEFAULT_PRODUCER_JOB)
     args = parser.parse_args()
-    if args.provider == PROVIDER_GITLAB:
+    provider = require_provider(args.provider)
+    if provider == PROVIDER_GITLAB:
         store = GitLabStore(
             args.repo,
             server_url=args.gitlab_server_url,
@@ -390,7 +409,12 @@ def main():
             site_prefix=args.site_prefix,
             report_layout=args.report_layout,
         )
-    if name and (output_file := os.environ.get("REVIEW_OUTPUT") or os.environ.get("GITHUB_OUTPUT")):
+    output_file = (
+        os.environ.get("REVIEW_OUTPUT") or os.environ.get("GITHUB_OUTPUT")
+        if provider == PROVIDER_GITLAB
+        else os.environ.get("GITHUB_OUTPUT")
+    )
+    if name and output_file:
         with Path(output_file).open("a", encoding="utf-8") as handle:
             handle.write(f"snapshot={name}\n")
 

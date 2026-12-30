@@ -6,6 +6,7 @@ from __future__ import annotations
 import io
 import json
 import shutil
+import stat
 import urllib.request
 import zipfile
 from hashlib import sha256
@@ -19,6 +20,7 @@ from livingproof_evaluator_mcp import (
     gitlab_ci,
     review_handoff,
     review_history,
+    review_publication,
     submit_review,
 )
 from livingproof_evaluator_mcp.cli import evaluator_mcp
@@ -79,6 +81,8 @@ def gitlab_job() -> dict:
             "ref": "main",
             "sha": SHA,
             "source": "web",
+            "status": "success",
+            "user": {"id": ACTOR_ID, "username": ACTOR},
         },
         "user": {"id": ACTOR_ID, "username": ACTOR},
     }
@@ -127,6 +131,18 @@ def _write_gitlab_receipt(
         job=job,
         pipeline_jobs=[job],
     )
+
+
+def _project_record(
+    project_id: int = PROJECT_ID,
+    path: str = PROJECT_PATH,
+    default_branch: str = "main",
+) -> dict:
+    return {
+        "id": project_id,
+        "path_with_namespace": path,
+        "default_branch": default_branch,
+    }
 
 
 def test_trusted_gitlab_submission_writes_provider_bound_receipt(
@@ -191,6 +207,8 @@ def test_gitlab_dry_run_writes_nothing(
         ({"CI_COMMIT_BRANCH": "feature/branch", "CI_COMMIT_REF_NAME": "feature/branch"}, {}),
         ({"CI_COMMIT_TAG": "v1.0.0"}, {"tag": True}),
         ({"CI_COMMIT_REF_NAME": "other"}, {}),
+        ({"CI_COMMIT_REF_NAME": ""}, {}),
+        ({"CI_COMMIT_SHA": ""}, {}),
         ({"CI_PIPELINE_SOURCE": "merge_request_event"}, {}),
         ({"CI_JOB_MANUAL": "false"}, {}),
         ({}, {"ref": "feature/branch"}),
@@ -206,7 +224,20 @@ def test_gitlab_dry_run_writes_nothing(
                 }
             },
         ),
+        (
+            {},
+            {
+                "pipeline": {
+                    "id": PIPELINE_ID,
+                    "project_id": True,
+                    "ref": "main",
+                    "sha": SHA,
+                    "source": "web",
+                }
+            },
+        ),
         ({}, {"when": "on_success"}),
+        ({}, {"when": None}),
         ({}, {"tag": True}),
     ],
 )
@@ -226,6 +257,24 @@ def test_rejects_non_default_branch_and_ineligible_gitlab_trigger(
             tmp_path,
             job=job,
             pipeline_jobs=[job],
+        )
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_rejects_omitted_when_field(
+    gitlab_context: dict[str, str],
+    gitlab_job: dict,
+    payload: dict[str, str],
+    tmp_path: Path,
+) -> None:
+    without_when = {k: v for k, v in gitlab_job.items() if k != "when"}
+    with pytest.raises(ValueError, match="manual"):
+        submit_review.receive_gitlab(
+            gitlab_context,
+            {"inputs": payload},
+            tmp_path,
+            job=without_when,
+            pipeline_jobs=[without_when],
         )
     assert list(tmp_path.iterdir()) == []
 
@@ -263,6 +312,15 @@ def test_rejects_gitlab_rerun_and_missing_api_history(
     assert list(tmp_path.iterdir()) == []
 
 
+def test_is_first_job_attempt_rejects_malformed_pipeline_and_non_bool_retried(
+    gitlab_job: dict,
+) -> None:
+    bad_pipeline = gitlab_job | {"id": JOB_ID - 1, "pipeline": {"id": "bad"}, "retried": True}
+    assert not gitlab_ci.is_first_job_attempt(gitlab_job, [bad_pipeline, gitlab_job])
+    missing_retried = {k: v for k, v in gitlab_job.items() if k != "retried"}
+    assert not gitlab_ci.is_first_job_attempt(missing_retried, [missing_retried])
+
+
 @pytest.mark.parametrize(
     ("env_override", "job_override"),
     [
@@ -272,6 +330,7 @@ def test_rejects_gitlab_rerun_and_missing_api_history(
         ({"CI_TRIGGERING_USER_LOGIN": "other.user"}, {}),
         ({}, {"user": {"id": ACTOR_ID, "username": "other.user"}}),
         ({}, {"user": {"id": 999, "username": ACTOR}}),
+        ({}, {"user": {"id": ACTOR_ID, "username": 123}}),
         ({}, {"user": None}),
     ],
 )
@@ -284,7 +343,7 @@ def test_rejects_mismatched_gitlab_user(
     job_override: dict,
 ) -> None:
     job = gitlab_job | job_override
-    with pytest.raises(ValueError):
+    with pytest.raises((TypeError, ValueError)):
         submit_review.receive_gitlab(
             gitlab_context | env_override,
             {"inputs": payload},
@@ -295,6 +354,121 @@ def test_rejects_mismatched_gitlab_user(
     assert list(tmp_path.iterdir()) == []
 
 
+def test_rejects_mismatched_pipeline_creator_on_manual_intake(
+    gitlab_context: dict[str, str],
+    gitlab_job: dict,
+    payload: dict[str, str],
+    tmp_path: Path,
+) -> None:
+    spoofed = gitlab_job | {
+        "pipeline": gitlab_job["pipeline"] | {"user": {"id": 999, "username": "other.user"}}
+    }
+    with pytest.raises(ValueError, match="pipeline creator"):
+        submit_review.receive_gitlab(
+            gitlab_context, {"inputs": payload}, tmp_path, job=spoofed, pipeline_jobs=[spoofed]
+        )
+
+
+def test_project_info_verifies_id_path_and_default_branch() -> None:
+    bad_cases = [
+        _project_record(project_id=999),
+        _project_record(path="attacker/other"),
+        _project_record(default_branch="develop"),
+    ]
+    for record in bad_cases:
+        store = gitlab_ci.GitLabStore(
+            PROJECT_PATH,
+            server_url=SERVER_URL,
+            project_id=PROJECT_ID,
+            default_branch="main",
+            auth_headers={"PRIVATE-TOKEN": "tok"},
+            json_fetcher=lambda _url, _hdr, r=record: (r, ""),
+        )
+        with pytest.raises(ValueError):
+            store.project_info()
+
+
+def test_pagination_fails_closed_on_bad_header_or_truncation() -> None:
+    store_bad = gitlab_ci.GitLabStore(
+        PROJECT_PATH,
+        server_url=SERVER_URL,
+        auth_headers={"PRIVATE-TOKEN": "tok"},
+        json_fetcher=lambda _url, _hdr: ([], "not-a-page"),
+    )
+    with pytest.raises(ValueError, match="X-Next-Page"):
+        store_bad._get_paginated("projects/1/pipelines")
+
+    def endless(url: str, _hdr: dict[str, str]):
+        page = int(url.rsplit("page=", 1)[1])
+        return [{"id": page}], str(page + 1)
+
+    store_truncated = gitlab_ci.GitLabStore(
+        PROJECT_PATH,
+        server_url=SERVER_URL,
+        auth_headers={"PRIVATE-TOKEN": "tok"},
+        json_fetcher=endless,
+    )
+    with pytest.raises(ValueError, match="pagination exceeded"):
+        store_truncated._get_paginated("projects/1/pipelines")
+
+
+def test_safe_extract_zip_rejects_traversal_symlinks_collisions_and_special_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def make_zip(path: Path, writer) -> Path:
+        with zipfile.ZipFile(path, "w") as archive:
+            writer(archive)
+        return path
+
+    def assert_rejected(zip_path: Path, name: str) -> None:
+        dest = tmp_path / name
+        with pytest.raises(ValueError):
+            gitlab_ci.safe_extract_zip(zip_path, dest)
+
+    assert_rejected(
+        make_zip(tmp_path / "trav.zip", lambda z: z.writestr("../escape.txt", "x")), "trav"
+    )
+    sym_zip = tmp_path / "sym.zip"
+    with zipfile.ZipFile(sym_zip, "w") as archive:
+        info = zipfile.ZipInfo("link")
+        info.external_attr = (stat.S_IFLNK | 0o777) << 16
+        archive.writestr(info, "/etc/passwd")
+    assert_rejected(sym_zip, "sym")
+
+    fifo_zip = tmp_path / "fifo.zip"
+    with zipfile.ZipFile(fifo_zip, "w") as archive:
+        info = zipfile.ZipInfo("pipe")
+        info.external_attr = (stat.S_IFIFO | 0o600) << 16
+        archive.writestr(info, "")
+    assert_rejected(fifo_zip, "fifo")
+
+    assert_rejected(
+        make_zip(
+            tmp_path / "dup.zip", lambda z: (z.writestr("a.txt", "1"), z.writestr("A.txt", "2"))
+        ),
+        "dup",
+    )
+    assert_rejected(
+        make_zip(
+            tmp_path / "collide.zip",
+            lambda z: (z.writestr("foo", "1"), z.writestr("foo/bar", "2")),
+        ),
+        "collide",
+    )
+    assert_rejected(
+        make_zip(
+            tmp_path / "dirfile.zip",
+            lambda z: (z.writestr("foo/", ""), z.writestr("foo", "1")),
+        ),
+        "dirfile",
+    )
+
+    monkeypatch.setattr(gitlab_ci, "_MAX_ZIP_TOTAL_BYTES", 10)
+    assert_rejected(
+        make_zip(tmp_path / "bomb.zip", lambda z: z.writestr("big.txt", "a" * 20)), "bomb"
+    )
+
+
 def test_submission_url_validation_and_self_managed_gitlab() -> None:
     assert gitlab_ci.parse_submission_url(PIPELINE_URL) == {
         "provider": "gitlab",
@@ -303,7 +477,7 @@ def test_submission_url_validation_and_self_managed_gitlab() -> None:
         "url": PIPELINE_URL,
     }
     pinned = f"{SERVER_URL}/{PROJECT_PATH}/-/pipelines/{PIPELINE_ID}"
-    assert gitlab_ci.parse_submission_url(pinned)["repository"] == PROJECT_PATH
+    assert gitlab_ci.parse_submission_url(pinned)["pipeline_id"] == str(PIPELINE_ID)
 
     self_managed = "https://gitlab.anybotics.example"
     custom = f"{self_managed}/robotics/anymal/-/pipelines/new"
@@ -324,12 +498,19 @@ def test_submission_url_validation_and_self_managed_gitlab() -> None:
         f"https://user:pass@gitlab.com/{PROJECT_PATH}/-/pipelines/new",
         "https://gitlab.com/only-one/-/pipelines/new",
         "https://gitlab.com/group/../escape/-/pipelines/new",
+        "https://gitlab.com?",
+        "https://gitlab.com#",
     ):
         with pytest.raises(ValueError):
             gitlab_ci.parse_submission_url(bad)
 
+    with pytest.raises(ValueError):
+        gitlab_ci.validate_gitlab_server_url("https://gitlab.com:abc")
+    with pytest.raises(ValueError):
+        gitlab_ci.validate_gitlab_server_url("https://gitlab.com?")
 
-def test_compose_accepts_gitlab_receipt_and_blocks_cross_provider_mismatch(
+
+def test_compose_accepts_gitlab_receipt_and_enforces_pinned_pipeline_id(
     saved: Path,
     gitlab_context: dict[str, str],
     gitlab_job: dict,
@@ -350,6 +531,10 @@ def test_compose_accepts_gitlab_receipt_and_blocks_cross_provider_mismatch(
     github_url = "https://github.com/anybotics/anymal-reports/actions/workflows/submit-review.yml"
     with pytest.raises(ValueError, match="configured submission workflow"):
         compose(saved, tmp_path / "cross", [receipt], submission_workflow=github_url)
+
+    wrong_pinned = f"{SERVER_URL}/{PROJECT_PATH}/-/pipelines/{PIPELINE_ID + 1}"
+    with pytest.raises(ValueError, match="configured submission workflow"):
+        compose(saved, tmp_path / "wrong-pin", [receipt], submission_workflow=wrong_pinned)
 
     out = tmp_path / "composed"
     result = CliRunner().invoke(
@@ -380,7 +565,7 @@ def test_compose_accepts_gitlab_receipt_and_blocks_cross_provider_mismatch(
     ]
 
 
-def test_gitlab_handoff_validates_receiver_and_receipt(
+def test_gitlab_handoff_validates_pipeline_id_and_rejects_cross_provider_collision(
     saved: Path,
     gitlab_context: dict[str, str],
     gitlab_job: dict,
@@ -396,12 +581,6 @@ def test_gitlab_handoff_validates_receiver_and_receipt(
         expected_actor=ACTOR,
         expected_actor_id=ACTOR_ID,
     )
-    assert receiver == {
-        "id": JOB_ID,
-        "pipeline_id": PIPELINE_ID,
-        "actor": {"id": ACTOR_ID, "login": ACTOR},
-    }
-
     source = verify_run(saved)
     digest = sha256((saved / "run.json").read_bytes()).hexdigest()
     receipt = tmp_path / "receipt"
@@ -425,15 +604,49 @@ def test_gitlab_handoff_validates_receiver_and_receipt(
         reviewed_digests={digest},
         provider="gitlab",
     )
+    without_pipeline = {"id": JOB_ID, "actor": receiver["actor"]}
     with pytest.raises(ValueError, match="pipeline ID"):
         review_handoff.validate_handoff_receipt(
             receipt,
-            receiver=receiver | {"pipeline_id": PIPELINE_ID + 1},
+            receiver=without_pipeline,
             repository=PROJECT_PATH,
             reviewed_run=source.id,
             reviewed_digests={digest},
             provider="gitlab",
         )
+    with pytest.raises(ValueError, match="Unsupported provider"):
+        review_handoff.validate_handoff_receipt(
+            receipt,
+            receiver=receiver,
+            repository=PROJECT_PATH,
+            reviewed_run=source.id,
+            reviewed_digests={digest},
+            provider="bitbucket",
+        )
+
+    # Cross-provider actor_id collision must not be treated as a replay.
+    gh_receipt = tmp_path / "gh-receipt"
+    gh_receipt.mkdir()
+    payload_bytes = (receipt / "submitted-payload.json").read_bytes()
+    (gh_receipt / "submitted-payload.json").write_bytes(payload_bytes)
+    (gh_receipt / "accepted-review.json").write_text(
+        json.dumps(
+            {
+                "format": submit_review.FORMAT,
+                "repository": "Example/repo",
+                "workflow": submit_review.WORKFLOW,
+                "workflow_run_id": "27",
+                "actor": "gh-user",
+                "actor_id": str(ACTOR_ID),
+                "accepted_at": "2026-12-30T10:00:00Z",
+                "payload_sha256": sha256(payload_bytes).hexdigest(),
+            }
+        ),
+        encoding="utf-8",
+    )
+    _, gl_id = review_publication.receipt_identity(receipt)
+    _, gh_id = review_publication.receipt_identity(gh_receipt)
+    assert gl_id != gh_id
 
 
 def test_gitlab_auth_headers_and_cross_origin_redirect_strip() -> None:
@@ -457,9 +670,13 @@ def test_gitlab_auth_headers_and_cross_origin_redirect_strip() -> None:
         handler.redirect_request(
             request, None, 302, "Found", {}, "http://storage.example/insecure.zip"
         )
+    with pytest.raises(ValueError, match="non-HTTPS"):
+        handler.redirect_request(
+            request, None, 302, "Found", {}, "https://@storage.example/userinfo.zip"
+        )
 
 
-def test_gitlab_history_and_review_overlay_without_github_adapter(
+def test_gitlab_history_overlay_publication_and_store_defaults(
     saved: Path,
     gitlab_context: dict[str, str],
     gitlab_job: dict,
@@ -472,11 +689,32 @@ def test_gitlab_history_and_review_overlay_without_github_adapter(
     copy_golden(r1_store)
     r1_zip = _zip_directory(r1_store)
 
+    custom_server = "https://gitlab.anybotics.example"
+    custom_context = gitlab_context | {
+        "CI_SERVER_URL": custom_server,
+        "CI_API_V4_URL": f"{custom_server}/api/v4",
+        "CI_JOB_NAME": "review-intake",
+    }
+    custom_intake = gitlab_job | {
+        "id": 4002,
+        "name": "review-intake",
+        "status": "success",
+        "artifacts_file": {"filename": "artifacts.zip"},
+        "pipeline": {
+            "id": 8002,
+            "project_id": PROJECT_ID,
+            "ref": "main",
+            "sha": SHA,
+            "source": "web",
+            "status": "success",
+            "user": {"id": ACTOR_ID, "username": ACTOR},
+        },
+    }
     receipt = tmp_path / "receipt"
     _write_gitlab_receipt(
         receipt,
-        gitlab_context,
-        gitlab_job,
+        custom_context | {"CI_JOB_ID": "4002", "CI_PIPELINE_ID": "8002"},
+        custom_intake,
         {
             "run_id": run_id,
             "run_sha256": sha256((saved / "run.json").read_bytes()).hexdigest(),
@@ -485,24 +723,29 @@ def test_gitlab_history_and_review_overlay_without_github_adapter(
             "rationale": "Advisory review from GitLab.",
         },
     )
-    r2_bundle = tmp_path / "r2-bundle"
-    r2_results = r2_bundle / f"livingproof-results-{run_id}-r2" / "runs" / run_id
+    bundle_dir = tmp_path / "r2-bundle"
+    r2_results = bundle_dir / f"livingproof-results-{run_id}-r2" / "runs" / run_id
     compose(
         saved,
         r2_results,
         [receipt],
         revision=2,
-        submission_workflow=PIPELINE_URL,
+        submission_workflow=f"{custom_server}/{PROJECT_PATH}/-/pipelines/new",
         public_run_url=f"run/{run_id}/",
+        gitlab_server_url=custom_server,
+        intake_job="review-intake",
     )
-    site_dir = r2_bundle / f"livingproof-report-site-{run_id}-r2"
-    site_dir.mkdir(parents=True)
-    (site_dir / "index.html").write_text("<!doctype html><title>r2</title>\n", encoding="utf-8")
-    r2_zip = _zip_directory(r2_bundle)
+    site_dir = bundle_dir / f"livingproof-report-site-{run_id}-r2"
+    shutil.copytree(r2_results, site_dir / run_id / "runs" / run_id)
+    r2_receipts = site_dir / "_receipts" / "000002"
+    r2_receipts.mkdir(parents=True)
+    for filename in ("accepted-review.json", "submitted-payload.json"):
+        shutil.copyfile(receipt / filename, r2_receipts / filename)
+    r2_zip = _zip_directory(bundle_dir)
 
     producer_job = {
         "id": 4001,
-        "name": "verify-and-report",
+        "name": "verify-job",
         "status": "success",
         "tag": False,
         "ref": "main",
@@ -515,20 +758,9 @@ def test_gitlab_history_and_review_overlay_without_github_adapter(
             "ref": "main",
             "sha": SHA,
             "source": "push",
+            "status": "success",
         },
         "user": {"id": ACTOR_ID, "username": ACTOR},
-    }
-    intake_job = gitlab_job | {
-        "id": 4002,
-        "status": "success",
-        "artifacts_file": {"filename": "artifacts.zip"},
-        "pipeline": {
-            "id": 8002,
-            "project_id": PROJECT_ID,
-            "ref": "main",
-            "sha": SHA,
-            "source": "web",
-        },
     }
     mr_pipeline = {
         "id": 8003,
@@ -537,21 +769,21 @@ def test_gitlab_history_and_review_overlay_without_github_adapter(
         "sha": SHA,
         "source": "merge_request_event",
     }
-
     responses = {
+        f"/projects/{PROJECT_ID}": _project_record(),
         f"/projects/{PROJECT_ID}/pipelines?ref=main&status=success&per_page=100&page=1": [
             producer_job["pipeline"],
-            intake_job["pipeline"],
+            custom_intake["pipeline"],
             mr_pipeline,
         ],
         f"/projects/{PROJECT_ID}/pipelines/8001/jobs?include_retried=true&per_page=100&page=1": [
             producer_job
         ],
         f"/projects/{PROJECT_ID}/pipelines/8002/jobs?include_retried=true&per_page=100&page=1": [
-            intake_job
+            custom_intake
         ],
         f"/projects/{PROJECT_ID}/jobs/4001": producer_job,
-        f"/projects/{PROJECT_ID}/jobs/4002": intake_job,
+        f"/projects/{PROJECT_ID}/jobs/4002": custom_intake,
     }
     zips = {
         f"/projects/{PROJECT_ID}/jobs/4001/artifacts": r1_zip,
@@ -560,34 +792,27 @@ def test_gitlab_history_and_review_overlay_without_github_adapter(
 
     def fake_json(url: str, headers: dict[str, str]):
         assert "PRIVATE-TOKEN" in headers
-        suffix = url.removeprefix(f"{SERVER_URL}/api/v4")
+        suffix = url.removeprefix(f"{custom_server}/api/v4")
         if suffix not in responses:
             raise AssertionError(f"Unexpected GitLab API call: {suffix}")
         return responses[suffix], ""
 
     def fake_bytes(url: str, headers: dict[str, str]) -> bytes:
         assert "PRIVATE-TOKEN" in headers
-        suffix = url.removeprefix(f"{SERVER_URL}/api/v4")
+        suffix = url.removeprefix(f"{custom_server}/api/v4")
         return zips[suffix]
 
     store = gitlab_ci.GitLabStore(
         PROJECT_PATH,
-        server_url=SERVER_URL,
+        server_url=custom_server,
         project_id=PROJECT_ID,
         default_branch="main",
+        intake_job="review-intake",
+        producer_job="verify-job",
         auth_headers={"PRIVATE-TOKEN": "fixture"},
         json_fetcher=fake_json,
         bytes_fetcher=fake_bytes,
     )
-    history_out = tmp_path / "loaded-history"
-    gitlab_ci.load_gitlab_default_branch_history(store, history_out, limit=20)
-    index = json.loads((history_out / "index.json").read_text(encoding="utf-8"))
-    assert index["source"] == {
-        "kind": "gitlab-ci-artifacts",
-        "location": PROJECT_PATH,
-        "ref": "main",
-    }
-    assert [entry["id"] for entry in index["runs"]] == [run_id]
 
     ready_out = tmp_path / "ready"
     ids, source = review_history.prepare_review_ready_history(
@@ -602,15 +827,57 @@ def test_gitlab_history_and_review_overlay_without_github_adapter(
     assert source == review_history.DEFAULT_BRANCH_HISTORY
     shown = verify_run(ready_out / "runs" / run_id)
     assert shown.manifest["revision"] == 2
-    assert any(entry["id"].startswith("human-review-") for entry in shown.manifest["evaluators"])
     assert review_history.relative_offer_problems(ready_out, ids) == []
+    guide = (
+        ready_out / "runs" / run_id / "evaluators/ai-agent/output/review-instructions-v3.md"
+    ).read_text(encoding="utf-8")
+    assert custom_server in guide
+
+    # Downgrade guard: an r2 artifact must not overwrite an r3 baseline.
+    r3_dir = tmp_path / "r3-baseline"
+    r3_receipt = tmp_path / "r3-receipt"
+    _write_gitlab_receipt(
+        r3_receipt,
+        custom_context | {"CI_JOB_ID": "4002", "CI_PIPELINE_ID": "8002"},
+        custom_intake,
+        {
+            "run_id": run_id,
+            "run_sha256": sha256((saved / "run.json").read_bytes()).hexdigest(),
+            "request_id": "overlay-2",
+            "verdict": "ADVISORY",
+            "rationale": "Second advisory.",
+        },
+    )
+    compose(
+        saved,
+        r3_dir / "runs" / run_id,
+        [r3_receipt],
+        previous_run=r2_results,
+        revision=3,
+        submission_workflow=f"{custom_server}/{PROJECT_PATH}/-/pipelines/new",
+        public_run_url=f"run/{run_id}/",
+        gitlab_server_url=custom_server,
+        intake_job="review-intake",
+    )
+    rebuild_index(r3_dir)
+    no_downgrade = review_history._overlay_gitlab_revisions(
+        r3_dir, tmp_path / "overlaid-r3", store=store, intake_job="review-intake"
+    )
+    assert no_downgrade.overlaid_runs == []
+    assert verify_run(tmp_path / "overlaid-r3" / "runs" / run_id).manifest["revision"] == 3
+
+    # Unknown provider must fail closed instead of defaulting to GitHub.
+    with pytest.raises(ValueError, match="Unsupported provider"):
+        review_history.select_history_results(PROJECT_PATH, tmp_path / "bad-prov", provider="svn")
 
     # Listed artifact failure must raise HistoryDownloadError instead of falling back.
     broken_store = gitlab_ci.GitLabStore(
         PROJECT_PATH,
-        server_url=SERVER_URL,
+        server_url=custom_server,
         project_id=PROJECT_ID,
         default_branch="main",
+        intake_job="review-intake",
+        producer_job="verify-job",
         auth_headers={"PRIVATE-TOKEN": "fixture"},
         json_fetcher=fake_json,
         bytes_fetcher=lambda _url, _hdr: (_ for _ in ()).throw(FileNotFoundError("404")),

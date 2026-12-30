@@ -27,8 +27,8 @@ def status() -> None:
 def receive_review() -> None:
     """Accept one dispatched human review and write its receipt in the owning repository.
 
-    Reads the workflow_dispatch event and GitHub caller metadata from the runner
-    environment. The receipt stays in the repository that ran the workflow.
+    Reads GitHub Actions workflow_dispatch metadata or GitLab CI manual job metadata
+    from the runner environment. The receipt stays in the repository that ran the job.
     """
     from .submit_review import main
 
@@ -83,7 +83,7 @@ def compose_review_run(
             gitlab_server_url=gitlab_server_url,
             intake_job=intake_job,
         )
-    except (OSError, ValueError, KeyError) as exc:
+    except (OSError, TypeError, ValueError, KeyError) as exc:
         raise click.ClickException(str(exc)) from exc
     click.echo(f"Prepared a report copy at {output}. The saved run was not changed.")
 
@@ -101,12 +101,12 @@ def compose_review_run(
 @click.option("--original-workflow", default=".github/workflows/verify-and-report.yml")
 @click.option("--site-prefix", default="livingproof-report-site-")
 @click.option("--provider", type=click.Choice(["github", "gitlab"]), default="github")
-@click.option("--gitlab-server-url", default="https://gitlab.com")
+@click.option("--gitlab-server-url", default="")
 @click.option("--api-v4-url", default="")
 @click.option("--project-id", default="")
 @click.option("--default-branch", default="")
-@click.option("--intake-job", default="submit-review")
-@click.option("--producer-job", default="verify-and-report")
+@click.option("--intake-job", default="")
+@click.option("--producer-job", default="")
 def prepare_review_history(
     repo,
     results_dir,
@@ -143,7 +143,7 @@ def prepare_review_history(
             intake_job=intake_job,
             producer_job=producer_job,
         )
-    except (OSError, ValueError, KeyError) as exc:
+    except (OSError, TypeError, ValueError, KeyError) as exc:
         raise click.ClickException(str(exc)) from exc
     click.echo(f"Prepared review-ready history for {len(ids)} run(s) at {output}.")
 
@@ -175,12 +175,12 @@ def prepare_review_history(
 @click.option("--original-workflow", default=".github/workflows/verify-and-report.yml")
 @click.option("--site-prefix", default="livingproof-report-site-")
 @click.option("--provider", type=click.Choice(["github", "gitlab"]), default="github")
-@click.option("--gitlab-server-url", default="https://gitlab.com")
+@click.option("--gitlab-server-url", default="")
 @click.option("--api-v4-url", default="")
 @click.option("--project-id", default="")
 @click.option("--default-branch", default="")
-@click.option("--intake-job", default="submit-review")
-@click.option("--producer-job", default="verify-and-report")
+@click.option("--intake-job", default="")
+@click.option("--producer-job", default="")
 def prepare_review_ready_history_command(
     repo,
     output,
@@ -225,6 +225,6 @@ def prepare_review_ready_history_command(
             intake_job=intake_job,
             producer_job=producer_job,
         )
-    except (OSError, ValueError, KeyError, RuntimeError) as exc:
+    except (OSError, TypeError, ValueError, KeyError, RuntimeError) as exc:
         raise click.ClickException(str(exc)) from exc
     click.echo(f"Prepared review-ready history for {len(ids)} run(s) from {source} at {output}.")

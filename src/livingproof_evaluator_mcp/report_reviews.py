@@ -37,10 +37,6 @@ from .submit_review import FORMAT as SUBMISSION_FORMAT
 OFFER = "ai-agent"
 RESULT_FORMAT = "livingproof-evaluator-result/2.0.0"
 GUIDE = "review-instructions-v3.md"
-SUBMISSION_URL = re.compile(
-    r"https://github\.com/[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+"
-    r"/actions/workflows/submit-review\.yml"
-)
 
 
 # Closed compatibility mapping for names already stored in historical receipts.
@@ -121,16 +117,23 @@ def _read_receipt(
     target = parse_submission_url(submission_workflow, gitlab_server_url=gitlab_server_url)
     if target["provider"] == PROVIDER_GITLAB:
         expected_job = intake_job or GITLAB_DEFAULT_INTAKE_JOB
+        pinned_pipeline = target.get("pipeline_id")
+        workflow = meta.get("workflow")
+        actor = meta.get("actor")
         if (
             meta.get("format") != SUBMISSION_FORMAT
             or meta.get("provider") != PROVIDER_GITLAB
             or meta.get("server_url") != target["server_url"]
-            or str(meta.get("repository")).casefold() != target["repository"].casefold()
-            or not valid_gitlab_job_name(str(meta.get("workflow") or ""))
-            or meta.get("workflow") != expected_job
+            or not isinstance(meta.get("repository"), str)
+            or meta["repository"].casefold() != target["repository"].casefold()
+            or not isinstance(workflow, str)
+            or not valid_gitlab_job_name(workflow)
+            or workflow != expected_job
             or not ID.fullmatch(str(meta.get("project_id")))
             or not ID.fullmatch(str(meta.get("pipeline_id")))
-            or not valid_gitlab_username(str(meta.get("actor") or ""))
+            or (pinned_pipeline is not None and str(meta.get("pipeline_id")) != pinned_pipeline)
+            or not isinstance(actor, str)
+            or not valid_gitlab_username(actor)
             or not ID.fullmatch(str(meta.get("actor_id")))
         ):
             raise ValueError("Review receipt is not from the configured submission workflow.")

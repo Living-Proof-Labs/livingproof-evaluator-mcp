@@ -223,7 +223,8 @@ def receive_gitlab(
         or not default_branch
         or commit_branch != default_branch
         or bool(context.get("CI_COMMIT_TAG"))
-        or (commit_ref and commit_ref != default_branch)
+        or commit_ref != default_branch
+        or not context.get("CI_COMMIT_SHA")
         or context.get("CI_JOB_NAME") != intake_job
         or not ID.fullmatch(project_id)
         or not ID.fullmatch(pipeline_id)
@@ -250,7 +251,7 @@ def receive_gitlab(
         expected_job_id=job_id,
         expected_pipeline_id=pipeline_id,
         expected_source=pipeline_source,
-        expected_sha=context.get("CI_COMMIT_SHA") or None,
+        expected_sha=context["CI_COMMIT_SHA"],
         expected_actor=actor,
         expected_actor_id=actor_id,
     )
@@ -274,8 +275,10 @@ def receive_gitlab(
 
 
 def main():
+    is_gitlab = False
     try:
-        if detect_provider(os.environ) == PROVIDER_GITLAB:
+        is_gitlab = detect_provider(os.environ) == PROVIDER_GITLAB
+        if is_gitlab:
             event_path = os.environ.get("REVIEW_EVENT_PATH")
             event = (
                 json.loads(Path(event_path).read_bytes())
@@ -297,6 +300,7 @@ def main():
                 intake_job=intake_job,
                 auth_headers=gitlab_auth_headers(os.environ),
             )
+            store.project_info()
             job = store.fetch_job(os.environ["CI_JOB_ID"])
             pipeline_jobs = store.fetch_pipeline_jobs(os.environ["CI_PIPELINE_ID"])
             accepted = receive_gitlab(
@@ -310,9 +314,14 @@ def main():
         else:
             event = json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_bytes())
             accepted = receive(os.environ, event, Path(os.environ["RUNNER_TEMP"]))
-    except (KeyError, OSError, ValueError) as exc:
+    except (KeyError, OSError, TypeError, ValueError) as exc:
         raise SystemExit(f"Review submission rejected: {exc}") from exc
-    if output := os.environ.get("REVIEW_OUTPUT") or os.environ.get("GITHUB_OUTPUT"):
+    output = (
+        os.environ.get("REVIEW_OUTPUT") or os.environ.get("GITHUB_OUTPUT")
+        if is_gitlab
+        else os.environ.get("GITHUB_OUTPUT")
+    )
+    if output:
         with open(output, "a", encoding="utf-8") as handle:
             handle.write(f"accepted={'true' if accepted else 'false'}\n")
     if accepted:

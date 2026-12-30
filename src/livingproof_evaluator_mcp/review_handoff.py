@@ -16,6 +16,7 @@ from .gitlab_ci import (
     PROVIDER_GITHUB,
     PROVIDER_GITLAB,
     gitlab_submission_url,
+    require_provider,
     validate_gitlab_job,
 )
 from .report_reviews import _read_receipt, compose
@@ -108,6 +109,7 @@ def select_gitlab_handoff(
 
 
 def _handoff_submission_url(repository, *, provider=PROVIDER_GITHUB, gitlab_server_url=None):
+    require_provider(provider)
     if provider == PROVIDER_GITLAB:
         return gitlab_submission_url(
             repository, server_url=gitlab_server_url or GITLAB_DEFAULT_SERVER
@@ -127,6 +129,7 @@ def validate_handoff_receipt(
     intake_job: str | None = None,
 ):
     """Authenticate receipt identity and checksum before composing a successor."""
+    require_provider(provider)
     url = _handoff_submission_url(
         repository, provider=provider, gitlab_server_url=gitlab_server_url
     )
@@ -145,7 +148,7 @@ def validate_handoff_receipt(
     ):
         raise ValueError("The review receipt identity does not match the receiver.")
     if provider == PROVIDER_GITLAB and (
-        "pipeline_id" in receiver and meta.get("pipeline_id") != str(receiver["pipeline_id"])
+        "pipeline_id" not in receiver or meta.get("pipeline_id") != str(receiver["pipeline_id"])
     ):
         raise ValueError("The review receipt pipeline ID does not match the receiver.")
     return payload
@@ -163,6 +166,7 @@ def check_revision(
     intake_job: str | None = None,
 ):
     """Check that a receipt is eligible; return None if it was already applied."""
+    require_provider(provider)
     first = verify_run(original)
     latest = verify_run(current)
     first_revision = first.manifest.get("revision", 1)
@@ -188,9 +192,12 @@ def check_revision(
         if relative in {artifact.path for artifact in latest.artifacts}:
             previous = json.loads((current / relative).read_bytes())
             actor = previous["accepted_by"]
-            if actor["actor_id"] != metadata.get("actor_id") or actor[
-                "payload_sha256"
-            ] != metadata.get("payload_sha256"):
+            if (
+                actor.get("provider", PROVIDER_GITHUB) != metadata.get("provider", PROVIDER_GITHUB)
+                or actor.get("server_url", "") != metadata.get("server_url", "")
+                or actor["actor_id"] != metadata.get("actor_id")
+                or actor["payload_sha256"] != metadata.get("payload_sha256")
+            ):
                 raise ValueError("A different review already claims that request ID.")
             validate_handoff_receipt(
                 receipt,
@@ -230,6 +237,7 @@ def compose_mock_revision(
     intake_job: str | None = None,
 ):
     """Pass a new verified receipt to Verifier; return None for an exact replay."""
+    require_provider(provider)
     revision = check_revision(
         original,
         current,

@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -25,7 +26,7 @@ from tempfile import TemporaryDirectory
 from typing import Any
 from zipfile import ZipFile
 
-from livingproof_results import rebuild_index, run_ids, verify_run
+from livingproof_results import rebuild_index, run_ids, select_latest_snapshot, verify_run
 from livingproof_results.run import write_json_atomic
 
 try:
@@ -42,12 +43,15 @@ from livingproof_evaluator_mcp.gitlab_ci import (
     GITLAB_DEFAULT_INTAKE_JOB,
     GITLAB_DEFAULT_PRODUCER_JOB,
     GITLAB_DEFAULT_SERVER,
+    GITLAB_HISTORY_SOURCE_KIND,
     PROVIDER_GITHUB,
     PROVIDER_GITLAB,
     PROVIDERS,
     GitLabStore,
+    _positive_int,
     gitlab_submission_url,
     load_gitlab_default_branch_history,
+    require_provider,
 )
 from livingproof_evaluator_mcp.report_reviews import (
     OFFER,
@@ -61,6 +65,7 @@ from livingproof_evaluator_mcp.review_publication import (
     RESULTS,
     SITE,
     Store,
+    snapshot,
 )
 from livingproof_evaluator_mcp.review_report import write_run_page
 
@@ -298,13 +303,12 @@ def _overlay_gitlab_revisions(
     artifacts: Sequence[dict] | None = None,
 ) -> _OverlayResult:
     """Overlay trusted higher revisions from GitLab CI manual intake job artifacts."""
-    import re
-
     baseline_ids = list(run_ids(results_dir))
+    baselines = {run_id: verify_run(results_dir / "runs" / run_id) for run_id in baseline_ids}
     (output_dir / "runs").mkdir(parents=True)
     listed = list(artifacts) if artifacts is not None else list(store.artifacts(intake_job))
     pattern = re.compile(rf"{re.escape(artifact_prefix)}([0-9a-f-]+)-r([2-9][0-9]*|[1-9][0-9]+)")
-    best: dict[str, tuple[int, int, Path]] = {}
+    candidates_by_run: dict[str, dict[Any, Path]] = {}
     overlaid: list[str] = []
 
     with TemporaryDirectory() as tmp:
@@ -313,16 +317,19 @@ def _overlay_gitlab_revisions(
         for entry in listed:
             if entry.get("expired"):
                 continue
+            artifact_id = _positive_int(entry.get("id"))
             run_meta = entry.get("workflow_run") or {}
-            job_id = run_meta.get("id") or entry.get("id")
-            if not job_id or not store.trusted(job_id, intake_job):
+            run_job_id = _positive_int(run_meta.get("id")) if "id" in run_meta else artifact_id
+            if artifact_id is None or run_job_id != artifact_id:
+                raise ReviewHistoryError("GitLab artifact ID does not match its workflow_run ID.")
+            if not store.trusted(artifact_id, intake_job):
                 continue
-            extracted = download_root / str(entry["id"])
+            extracted = download_root / str(artifact_id)
             try:
                 store.fetch(entry, extracted)
-            except (FileNotFoundError, OSError, ValueError) as exc:
+            except (FileNotFoundError, OSError, TypeError, ValueError) as exc:
                 raise HistoryDownloadError(
-                    f"GitLab review artifact for job {job_id} could not be downloaded: {exc}"
+                    f"GitLab review artifact for job {artifact_id} could not be downloaded: {exc}"
                 ) from exc
             for child in sorted(extracted.iterdir()):
                 if not child.is_dir():
@@ -331,35 +338,56 @@ def _overlay_gitlab_revisions(
                 if not match:
                     continue
                 run_id, rank = match.group(1), int(match.group(2))
-                if run_id not in baseline_ids:
+                baseline = baselines.get(run_id)
+                if baseline is None:
                     continue
-                site_dir = extracted / f"{paired_artifact_prefix}{run_id}-r{rank}"
-                if not site_dir.is_dir():
-                    raise ReviewHistoryError(
-                        f"Accepted GitLab snapshot {child.name} has no retained report."
-                    )
                 saved = child / "runs" / run_id
                 candidate = verify_run(saved)
-                if (candidate.id, candidate.manifest.get("revision", 1)) != (run_id, rank):
+                state = snapshot(saved)
+                if (state.run_id, state.revision) != (run_id, rank):
                     raise ReviewHistoryError(
                         "GitLab revision artifact does not match its verified Results manifest."
                     )
-                baseline = verify_run(results_dir / "runs" / run_id)
+                site_dir = extracted / f"{paired_artifact_prefix}{run_id}-r{rank}"
+                site_run = site_dir / run_id / "runs" / run_id
+                site_receipts = site_dir / "_receipts"
+                if (
+                    site_dir.is_symlink()
+                    or not site_dir.is_dir()
+                    or not (site_run / "run.json").is_file()
+                    or snapshot(site_run) != state
+                    or site_receipts.is_symlink()
+                    or not site_receipts.is_dir()
+                    or any(path.is_symlink() for path in site_receipts.rglob("*"))
+                ):
+                    raise ReviewHistoryError(
+                        f"Accepted GitLab snapshot {child.name} has no matching retained report."
+                    )
                 _validate_reviewed_revision(baseline, candidate)
-                prior = best.get(run_id)
-                key = (rank, int(job_id))
-                if prior is None or key > (prior[0], prior[1]):
-                    best[run_id] = (rank, int(job_id), saved)
+                if rank <= baseline.manifest.get("revision", 1):
+                    continue
+                candidates_by_run.setdefault(run_id, {})[state] = saved
 
         for run_id in baseline_ids:
             target = output_dir / "runs" / run_id
-            if run_id in best:
-                shutil.copytree(best[run_id][2], target)
+            found = candidates_by_run.get(run_id)
+            if found:
+                winner = select_latest_snapshot(run_id, found)
+                shutil.copytree(found[winner], target)
                 overlaid.append(run_id)
             else:
                 shutil.copytree(results_dir / "runs" / run_id, target)
 
-    rebuild_index(output_dir)
+    source = None
+    default_branch = getattr(store, "default_branch", None)
+    repo_name = getattr(store, "repo", None)
+    if callable(default_branch) and isinstance(repo_name, str) and repo_name:
+        source = {
+            "kind": GITLAB_HISTORY_SOURCE_KIND,
+            "location": repo_name,
+            "ref": default_branch(),
+        }
+    rebuild_index(output_dir, source=source)
     return _OverlayResult(
         runs=list(baseline_ids),
         overlaid_runs=overlaid,
@@ -379,12 +407,12 @@ def _gitlab_store_from_options(
 ) -> GitLabStore:
     return GitLabStore(
         repo,
-        server_url=gitlab_server_url,
+        server_url=gitlab_server_url or GITLAB_DEFAULT_SERVER,
         api_v4_url=api_v4_url or None,
         project_id=project_id or None,
         default_branch=default_branch or None,
-        intake_job=intake_job,
-        producer_job=producer_job,
+        intake_job=intake_job or GITLAB_DEFAULT_INTAKE_JOB,
+        producer_job=producer_job or GITLAB_DEFAULT_PRODUCER_JOB,
     )
 
 
@@ -402,12 +430,12 @@ def prepare_history(
     assembler: Assembler | None = None,
     verify_view: bool = True,
     provider: str = PROVIDER_GITHUB,
-    gitlab_server_url: str = GITLAB_DEFAULT_SERVER,
+    gitlab_server_url: str = "",
     api_v4_url: str = "",
     project_id: str = "",
     default_branch: str = "",
-    intake_job: str = GITLAB_DEFAULT_INTAKE_JOB,
-    producer_job: str = GITLAB_DEFAULT_PRODUCER_JOB,
+    intake_job: str = "",
+    producer_job: str = "",
 ) -> list[str]:
     """Overlay accepted review revisions, attach the MCP offer, and assemble the viewer.
 
@@ -420,6 +448,7 @@ def prepare_history(
     revisions were ever overlaid, so revision 1 trust never affected the result.
     """
     del original_workflow
+    resolved_provider = require_provider(provider)
     if (
         output.exists()
         or output.is_symlink()
@@ -430,8 +459,12 @@ def prepare_history(
     if not ids:
         raise ValueError("No saved runs found in the input results directory.")
 
-    if provider == PROVIDER_GITLAB:
+    if resolved_provider == PROVIDER_GITLAB:
         resolved_server = gitlab_server_url or getattr(store, "server_url", GITLAB_DEFAULT_SERVER)
+        resolved_intake = intake_job or getattr(store, "intake_job", GITLAB_DEFAULT_INTAKE_JOB)
+        resolved_producer = producer_job or getattr(
+            store, "producer_job", GITLAB_DEFAULT_PRODUCER_JOB
+        )
         workflow_url = submission_workflow or gitlab_submission_url(
             repo, server_url=resolved_server
         )
@@ -441,8 +474,8 @@ def prepare_history(
             api_v4_url=api_v4_url,
             project_id=project_id,
             default_branch=default_branch,
-            intake_job=intake_job,
-            producer_job=producer_job,
+            intake_job=resolved_intake,
+            producer_job=resolved_producer,
         )
         with TemporaryDirectory() as directory:
             overlaid_dir = Path(directory) / "overlaid"
@@ -450,7 +483,7 @@ def prepare_history(
                 results_dir,
                 overlaid_dir,
                 store=gitlab_store,
-                intake_job=intake_job,
+                intake_job=resolved_intake,
                 artifact_prefix=RESULTS,
                 paired_artifact_prefix=site_prefix,
                 artifacts=artifacts,
@@ -464,7 +497,7 @@ def prepare_history(
                 assembler=assembler,
                 verify_view=verify_view,
                 gitlab_server_url=resolved_server,
-                intake_job=intake_job,
+                intake_job=resolved_intake,
             )
 
     shared = _shared_history()
@@ -513,12 +546,12 @@ def main() -> None:
     parser.add_argument("--original-workflow", default=ORIGINAL)
     parser.add_argument("--site-prefix", default=SITE)
     parser.add_argument("--provider", choices=PROVIDERS, default=PROVIDER_GITHUB)
-    parser.add_argument("--gitlab-server-url", default=GITLAB_DEFAULT_SERVER)
+    parser.add_argument("--gitlab-server-url", default="")
     parser.add_argument("--api-v4-url", default="")
     parser.add_argument("--project-id", default="")
     parser.add_argument("--default-branch", default="")
-    parser.add_argument("--intake-job", default=GITLAB_DEFAULT_INTAKE_JOB)
-    parser.add_argument("--producer-job", default=GITLAB_DEFAULT_PRODUCER_JOB)
+    parser.add_argument("--intake-job", default="")
+    parser.add_argument("--producer-job", default="")
     args = parser.parse_args()
     ids = prepare_history(
         args.results_dir,
@@ -617,35 +650,54 @@ def _select_gitlab_history_results(
         raise ReviewHistoryError(f"History limit must be between 1 and {MAX_HISTORY_LIMIT}.")
     if current_results is not None and fallback_results is not None:
         raise ReviewHistoryError("Pass either current_results or fallback_results, not both.")
-    target_job = producer_job or history_workflow or GITLAB_DEFAULT_PRODUCER_JOB
+    resolved_server = gitlab_server_url or getattr(store, "server_url", GITLAB_DEFAULT_SERVER)
+    resolved_intake = intake_job or getattr(store, "intake_job", GITLAB_DEFAULT_INTAKE_JOB)
+    target_job = (
+        producer_job
+        or getattr(store, "producer_job", "")
+        or (history_workflow if history_workflow != HISTORY_WORKFLOW else "")
+        or GITLAB_DEFAULT_PRODUCER_JOB
+    )
     history_dir = work / "history"
     loaded = False
+    source = None
     try:
         if loader is not None:
             loader(repo, history_dir, workflow=target_job, prefix=results_prefix, limit=limit)
         else:
             gitlab_store = store or _gitlab_store_from_options(
                 repo,
-                gitlab_server_url=gitlab_server_url,
+                gitlab_server_url=resolved_server,
                 api_v4_url=api_v4_url,
                 project_id=project_id,
                 default_branch=default_branch,
-                intake_job=intake_job,
+                intake_job=resolved_intake,
                 producer_job=target_job,
             )
-            load_gitlab_default_branch_history(
+            result = load_gitlab_default_branch_history(
                 gitlab_store,
                 history_dir,
                 job_name=target_job,
                 prefix=results_prefix,
                 limit=limit,
             )
+            source = result.get("source")
     except FileNotFoundError:
         loaded = False
     except RuntimeError as exc:
         raise HistoryDownloadError(str(exc)) from exc
+    except (OSError, TypeError, ValueError) as exc:
+        raise ReviewHistoryError(str(exc)) from exc
     else:
         loaded = (history_dir / "runs").is_dir() and bool(list(run_ids(history_dir)))
+        if loaded and source is None:
+            branch_fn = getattr(store, "default_branch", None)
+            if callable(branch_fn):
+                source = {
+                    "kind": GITLAB_HISTORY_SOURCE_KIND,
+                    "location": repo,
+                    "ref": branch_fn(),
+                }
 
     if current_results is not None:
         current_ids = list(run_ids(current_results))
@@ -666,7 +718,7 @@ def _select_gitlab_history_results(
         if len(all_ids) > limit:
             for old_id in all_ids[:-limit]:
                 shutil.rmtree(merged / "runs" / old_id)
-        rebuild_index(merged, limit=limit)
+        rebuild_index(merged, limit=limit, source=source if loaded else None)
         return merged, DEFAULT_BRANCH_HISTORY if loaded else CURRENT_RESULTS
 
     if loaded:
@@ -674,7 +726,7 @@ def _select_gitlab_history_results(
         if len(all_ids) > limit:
             for old_id in all_ids[:-limit]:
                 shutil.rmtree(history_dir / "runs" / old_id)
-            rebuild_index(history_dir, limit=limit)
+            rebuild_index(history_dir, limit=limit, source=source)
         return history_dir, DEFAULT_BRANCH_HISTORY
 
     if fallback_results is not None:
@@ -702,12 +754,12 @@ def select_history_results(
     loader: HistoryLoader | None = None,
     provider: str = PROVIDER_GITHUB,
     store: Any | None = None,
-    gitlab_server_url: str = GITLAB_DEFAULT_SERVER,
+    gitlab_server_url: str = "",
     api_v4_url: str = "",
     project_id: str = "",
     default_branch: str = "",
-    intake_job: str = GITLAB_DEFAULT_INTAKE_JOB,
-    producer_job: str = GITLAB_DEFAULT_PRODUCER_JOB,
+    intake_job: str = "",
+    producer_job: str = "",
 ) -> tuple[Path, str]:
     """Load the default-branch Results history, or use the allowed fallback.
 
@@ -716,7 +768,8 @@ def select_history_results(
     GitLab (``provider='gitlab'``), reads default-branch pipeline artifacts
     through :class:`GitLabStore` (excluding merge request pipelines).
     """
-    if provider == PROVIDER_GITLAB:
+    resolved_provider = require_provider(provider)
+    if resolved_provider == PROVIDER_GITLAB:
         return _select_gitlab_history_results(
             repo,
             work,
@@ -786,12 +839,12 @@ def prepare_review_ready_history(
     assembler: Assembler | None = None,
     verify_view: bool = True,
     provider: str = PROVIDER_GITHUB,
-    gitlab_server_url: str = GITLAB_DEFAULT_SERVER,
+    gitlab_server_url: str = "",
     api_v4_url: str = "",
     project_id: str = "",
     default_branch: str = "",
-    intake_job: str = GITLAB_DEFAULT_INTAKE_JOB,
-    producer_job: str = GITLAB_DEFAULT_PRODUCER_JOB,
+    intake_job: str = "",
+    producer_job: str = "",
 ) -> tuple[list[str], str]:
     """Prepare the review-ready history a consumer workflow or pipeline publishes.
 
@@ -804,6 +857,7 @@ def prepare_review_ready_history(
     without public_report_root, fails unless every offer is a relative
     run/<id>/ link with its static run page.
     """
+    resolved_provider = require_provider(provider)
     if output.exists():
         raise ReviewHistoryError("Use a new output directory for the review-ready history.")
     with TemporaryDirectory() as directory:
@@ -816,7 +870,7 @@ def prepare_review_ready_history(
             results_prefix=results_prefix,
             limit=limit,
             loader=loader,
-            provider=provider,
+            provider=resolved_provider,
             store=store,
             gitlab_server_url=gitlab_server_url,
             api_v4_url=api_v4_url,
@@ -837,7 +891,7 @@ def prepare_review_ready_history(
             artifacts=artifacts,
             assembler=assembler,
             verify_view=verify_view,
-            provider=provider,
+            provider=resolved_provider,
             gitlab_server_url=gitlab_server_url,
             api_v4_url=api_v4_url,
             project_id=project_id,
@@ -871,12 +925,12 @@ def prepare_ready_main(argv: Sequence[str] | None = None) -> None:
     parser.add_argument("--original-workflow", default=ORIGINAL)
     parser.add_argument("--site-prefix", default=SITE)
     parser.add_argument("--provider", choices=PROVIDERS, default=PROVIDER_GITHUB)
-    parser.add_argument("--gitlab-server-url", default=GITLAB_DEFAULT_SERVER)
+    parser.add_argument("--gitlab-server-url", default="")
     parser.add_argument("--api-v4-url", default="")
     parser.add_argument("--project-id", default="")
     parser.add_argument("--default-branch", default="")
-    parser.add_argument("--intake-job", default=GITLAB_DEFAULT_INTAKE_JOB)
-    parser.add_argument("--producer-job", default=GITLAB_DEFAULT_PRODUCER_JOB)
+    parser.add_argument("--intake-job", default="")
+    parser.add_argument("--producer-job", default="")
     args = parser.parse_args(argv)
     fallback = Path(args.fallback_results) if args.fallback_results.strip() else None
     current = Path(args.current_results) if args.current_results.strip() else None
@@ -901,10 +955,15 @@ def prepare_ready_main(argv: Sequence[str] | None = None) -> None:
             intake_job=args.intake_job,
             producer_job=args.producer_job,
         )
-    except (OSError, ValueError, KeyError, RuntimeError) as exc:
+    except (OSError, TypeError, ValueError, KeyError, RuntimeError) as exc:
         print(f"::error::Could not prepare the review-ready history: {exc}", file=sys.stderr)
         raise SystemExit(1) from exc
-    if output_file := os.environ.get("REVIEW_OUTPUT") or os.environ.get("GITHUB_OUTPUT"):
+    output_file = (
+        os.environ.get("REVIEW_OUTPUT") or os.environ.get("GITHUB_OUTPUT")
+        if args.provider == PROVIDER_GITLAB
+        else os.environ.get("GITHUB_OUTPUT")
+    )
+    if output_file:
         with Path(output_file).open("a", encoding="utf-8") as handle:
             handle.write(f"runs={len(ids)}\nsource={source}\n")
     print(f"Prepared review-ready history for {len(ids)} run(s) from {source} at {args.output}.")
