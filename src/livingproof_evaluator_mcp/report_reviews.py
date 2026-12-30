@@ -21,6 +21,14 @@ from livingproof_results.run import (
     write_json_atomic,
 )
 
+from .gitlab_ci import (
+    GITLAB_DEFAULT_INTAKE_JOB,
+    PROVIDER_GITHUB,
+    PROVIDER_GITLAB,
+    parse_submission_url,
+    valid_gitlab_job_name,
+    valid_gitlab_username,
+)
 from .results_advisory import _manifest_bytes, _unique_object
 from .review_bundle import decode_bundle
 from .submit_review import ACCOUNT, ID, WORKFLOW, validated_review
@@ -29,10 +37,6 @@ from .submit_review import FORMAT as SUBMISSION_FORMAT
 OFFER = "ai-agent"
 RESULT_FORMAT = "livingproof-evaluator-result/2.0.0"
 GUIDE = "review-instructions-v3.md"
-SUBMISSION_URL = re.compile(
-    r"https://github\.com/[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+"
-    r"/actions/workflows/submit-review\.yml"
-)
 
 
 # Closed compatibility mapping for names already stored in historical receipts.
@@ -44,13 +48,20 @@ def _display_client(name: str) -> str:
     return _LEGACY_CLIENT_LABELS.get(name, name[:1].upper() + name[1:])
 
 
-def _review_guide(workflow_url):
+def _review_guide(workflow_url, *, gitlab_server_url=None):
     if workflow_url is None:
         destination = "This report does not specify a submission workflow. Prepare a draft only."
-    elif not SUBMISSION_URL.fullmatch(workflow_url):
-        raise ValueError("Specify an HTTPS GitHub URL for the report owner's submit-review.yml.")
     else:
-        destination = f"Submit to [the report owner's review workflow]({workflow_url}) on `main`."
+        target = parse_submission_url(workflow_url, gitlab_server_url=gitlab_server_url)
+        if target["provider"] == PROVIDER_GITLAB:
+            destination = (
+                f"Submit to [the report owner's GitLab review pipeline]({workflow_url}) "
+                "on the default branch."
+            )
+        else:
+            destination = (
+                f"Submit to [the report owner's review workflow]({workflow_url}) on `main`."
+            )
     return (
         files("livingproof_evaluator_mcp")
         .joinpath(GUIDE)
@@ -81,8 +92,16 @@ def _public_url(url: str | None, run_id: str) -> str | None:
     return url
 
 
-def _read_receipt(folder: Path, run_id: str, reviewed_digests: set[str], submission_workflow):
-    # Callers must select a verified GitHub artifact. Digests alone do not
+def _read_receipt(
+    folder: Path,
+    run_id: str,
+    reviewed_digests: set[str],
+    submission_workflow,
+    *,
+    gitlab_server_url=None,
+    intake_job=None,
+):
+    # Callers must select a verified CI artifact. Digests alone do not
     # authenticate the source of a local receipt.
     meta = json.loads(
         (folder / "accepted-review.json").read_bytes(), object_pairs_hook=_unique_object
@@ -95,15 +114,39 @@ def _read_receipt(folder: Path, run_id: str, reviewed_digests: set[str], submiss
     event = {"inputs": json.loads(raw, object_pairs_hook=_unique_object)}
     if not submission_workflow:
         raise ValueError("Configure the report owner's submission workflow to attach a receipt.")
-    repository = urlsplit(submission_workflow).path.split("/actions/workflows/", 1)[0][1:]
-    if (
-        meta.get("format") != SUBMISSION_FORMAT
-        or str(meta.get("repository")).casefold() != repository.casefold()
-        or meta.get("workflow") != WORKFLOW
-        or not ACCOUNT.fullmatch(str(meta.get("actor") or ""))
-        or not ID.fullmatch(str(meta.get("actor_id")))
-    ):
-        raise ValueError("Review receipt is not from the configured submission workflow.")
+    target = parse_submission_url(submission_workflow, gitlab_server_url=gitlab_server_url)
+    if target["provider"] == PROVIDER_GITLAB:
+        expected_job = intake_job or GITLAB_DEFAULT_INTAKE_JOB
+        pinned_pipeline = target.get("pipeline_id")
+        workflow = meta.get("workflow")
+        actor = meta.get("actor")
+        if (
+            meta.get("format") != SUBMISSION_FORMAT
+            or meta.get("provider") != PROVIDER_GITLAB
+            or meta.get("server_url") != target["server_url"]
+            or not isinstance(meta.get("repository"), str)
+            or meta["repository"].casefold() != target["repository"].casefold()
+            or not isinstance(workflow, str)
+            or not valid_gitlab_job_name(workflow)
+            or workflow != expected_job
+            or not ID.fullmatch(str(meta.get("project_id")))
+            or not ID.fullmatch(str(meta.get("pipeline_id")))
+            or (pinned_pipeline is not None and str(meta.get("pipeline_id")) != pinned_pipeline)
+            or not isinstance(actor, str)
+            or not valid_gitlab_username(actor)
+            or not ID.fullmatch(str(meta.get("actor_id")))
+        ):
+            raise ValueError("Review receipt is not from the configured submission workflow.")
+    else:
+        if (
+            meta.get("provider", PROVIDER_GITHUB) != PROVIDER_GITHUB
+            or meta.get("format") != SUBMISSION_FORMAT
+            or str(meta.get("repository")).casefold() != target["repository"].casefold()
+            or meta.get("workflow") != WORKFLOW
+            or not ACCOUNT.fullmatch(str(meta.get("actor") or ""))
+            or not ID.fullmatch(str(meta.get("actor_id")))
+        ):
+            raise ValueError("Review receipt is not from the configured submission workflow.")
     payload = validated_review(event)
     if payload["run_id"] != run_id:
         raise ValueError("Review receipt belongs to another saved run.")
@@ -316,6 +359,8 @@ def compose(
     submission_workflow=None,
     revision=None,
     previous_run=None,
+    gitlab_server_url=None,
+    intake_job=None,
 ):
     """Write a separate verified Results run for Reporter; never change the source."""
     if (
@@ -334,7 +379,7 @@ def compose(
     source = Run(run_folder, json.loads(source_bytes, object_pairs_hook=_unique_object)).verify()
     source_digest = sha256(source_bytes).hexdigest()
     share_url = _public_url(public_run_url, source.id)
-    instructions = _review_guide(submission_workflow)
+    instructions = _review_guide(submission_workflow, gitlab_server_url=gitlab_server_url)
     base = _snapshot_base(source, source_bytes, previous_run, revision)
     # The reviewer may have used the original evidence manifest or the live,
     # verified predecessor. Keep the receipt bound to the exact bytes they read.
@@ -343,7 +388,14 @@ def compose(
         previous_bytes = _manifest_bytes(previous_run / "run.json")
         reviewed_manifests[sha256(previous_bytes).hexdigest()] = previous_bytes
     accepted = [
-        _read_receipt(folder, source.id, set(reviewed_manifests), submission_workflow)
+        _read_receipt(
+            folder,
+            source.id,
+            set(reviewed_manifests),
+            submission_workflow,
+            gitlab_server_url=gitlab_server_url,
+            intake_job=intake_job,
+        )
         for folder in receipts
     ]
     request_ids = [payload["request_id"] for _, payload, _ in accepted]
@@ -405,6 +457,11 @@ def compose(
             reported_client = payload.get("assisting_client")
             provider = _display_client(reported_client) if reported_client else "Not recorded"
             title = f"{actor} + {provider}" if reported_client else f"{actor} · Human review"
+            submitter_label = (
+                "GitLab submitter"
+                if meta.get("provider") == PROVIDER_GITLAB
+                else "GitHub submitter"
+            )
             token = sha256(payload["request_id"].encode()).hexdigest()
             evaluator_id = f"human-review-{token[:32]}"
             attachments = (
@@ -422,7 +479,7 @@ def compose(
                 accepted_at,
                 source_digest,
                 (
-                    ("GitHub submitter", actor),
+                    (submitter_label, actor),
                     ("Assisting client (reported)", provider),
                     ("Submitted verdict", payload["verdict"]),
                 ),

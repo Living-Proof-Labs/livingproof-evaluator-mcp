@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Build immutable review snapshots from authenticated GitHub Actions artifacts."""
+"""Build immutable review snapshots from authenticated CI artifacts."""
 
 import argparse
 import json
@@ -9,10 +9,22 @@ import shutil
 import subprocess
 from hashlib import file_digest, sha256
 from pathlib import Path
-from zipfile import ZipFile
 
 from livingproof_results import RunSnapshot, select_latest_snapshot, verify_run
 
+from livingproof_evaluator_mcp.gitlab_ci import (
+    GITLAB_DEFAULT_INTAKE_JOB,
+    GITLAB_DEFAULT_PRODUCER_JOB,
+    GITLAB_DEFAULT_SERVER,
+    PROVIDER_GITHUB,
+    PROVIDER_GITLAB,
+    PROVIDERS,
+    GitLabStore,
+    _positive_int,
+    gitlab_submission_url,
+    require_provider,
+    safe_extract_zip,
+)
 from livingproof_evaluator_mcp.review_report import build
 from livingproof_evaluator_mcp.submit_review import validated_review
 
@@ -87,21 +99,7 @@ class Store:
                     actual = "sha256:" + file_digest(handle, "sha256").hexdigest()
                 if actual != expected:
                     raise ValueError("Downloaded artifact does not match its GitHub digest.")
-            with ZipFile(archive) as payload:
-                names = payload.namelist()
-                for info in payload.infolist():
-                    relative = info.filename.rstrip("/")
-                    if (
-                        not relative
-                        or "\\" in relative
-                        or ":" in relative
-                        or any(p in {"", ".", ".."} for p in relative.split("/"))
-                        or (info.external_attr >> 16) & 0o170000 == 0o120000
-                    ):
-                        raise ValueError("Unsafe results archive member.")
-                if len(names) != len(set(names)):
-                    raise ValueError("Duplicate results archive member.")
-                payload.extractall(target)
+            safe_extract_zip(archive, target)
         finally:
             archive.unlink()
 
@@ -112,7 +110,15 @@ def snapshot(run_folder):
     return RunSnapshot.from_manifest(run.manifest, manifest_sha256=digest)
 
 
-def candidates(store, run_id, artifacts, *, original_workflow=ORIGINAL, site_prefix=SITE):
+def candidates(
+    store,
+    run_id,
+    artifacts,
+    *,
+    original_workflow=ORIGINAL,
+    receiver_workflow=RECEIVER,
+    site_prefix=SITE,
+):
     pattern = re.compile(rf"{RESULTS}{re.escape(run_id)}-r([1-9][0-9]*)")
     paired = {(a["workflow_run"]["id"], a["name"]): a for a in artifacts if a["workflow_run"]}
     found = []
@@ -122,7 +128,7 @@ def candidates(store, run_id, artifacts, *, original_workflow=ORIGINAL, site_pre
             continue
         rank = int(match[1])
         workflow_run = artifact["workflow_run"]["id"]
-        if not store.trusted(workflow_run, original_workflow if rank == 1 else RECEIVER):
+        if not store.trusted(workflow_run, original_workflow if rank == 1 else receiver_workflow):
             continue
         if artifact["expired"]:
             continue
@@ -133,13 +139,16 @@ def candidates(store, run_id, artifacts, *, original_workflow=ORIGINAL, site_pre
     return found
 
 
-def receipt_identity(path):
+def receipt_identity(path, *, intake_job=None):
+    del intake_job
     payload = validated_review(
         {"inputs": json.loads((path / "submitted-payload.json").read_bytes())}
     )
     meta = json.loads((path / "accepted-review.json").read_bytes())
     payload.pop("dry_run", None)
-    return payload["request_id"], (payload, meta["actor_id"])
+    provider = meta.get("provider", PROVIDER_GITHUB)
+    server_url = meta.get("server_url", "")
+    return payload["request_id"], (payload, provider, server_url, meta["actor_id"])
 
 
 def is_replay(previous, request, content):
@@ -161,6 +170,76 @@ def public_report_root_for(public_root: str, run_id: str, *, report_layout: str 
     return f"{root}/{run_id}"
 
 
+def _submission_workflow_for_store(store, *, gitlab_server_url=None):
+    if getattr(store, "provider", PROVIDER_GITHUB) == PROVIDER_GITLAB:
+        origin = gitlab_server_url or getattr(store, "server_url", GITLAB_DEFAULT_SERVER)
+        return gitlab_submission_url(store.repo, server_url=origin)
+    return f"https://github.com/{store.repo}/actions/workflows/submit-review.yml"
+
+
+def _collect_gitlab_snapshots(
+    store,
+    run_id,
+    output,
+    *,
+    original_job,
+    intake_job,
+    site_prefix,
+):
+    if original_job == intake_job:
+        raise ValueError("GitLab producer and intake jobs must have distinct names.")
+    pattern = re.compile(rf"{RESULTS}{re.escape(run_id)}-r([1-9][0-9]*)")
+    verified = []
+    for artifact in store.artifacts():
+        if artifact.get("expired"):
+            continue
+        job_name = artifact.get("job_name") or artifact.get("name")
+        if job_name not in (original_job, intake_job):
+            continue
+        artifact_id = _positive_int(artifact.get("id"))
+        run_meta = artifact.get("workflow_run") or {}
+        run_job_id = _positive_int(run_meta.get("id")) if "id" in run_meta else artifact_id
+        if artifact_id is None or run_job_id != artifact_id:
+            raise ValueError("GitLab artifact ID does not match its workflow_run ID.")
+        if not store.trusted(artifact_id, job_name):
+            continue
+        folder = output / "downloads" / str(artifact_id)
+        store.fetch(artifact, folder)
+        candidates_in_job = []
+        root_run = folder / "runs" / run_id
+        root_present = job_name == original_job and (root_run / "run.json").is_file()
+        named_r1_present = False
+        if root_present:
+            candidates_in_job.append((1, root_run, None))
+        for child in sorted(folder.iterdir()):
+            if not child.is_dir():
+                continue
+            match = pattern.fullmatch(child.name)
+            if not match:
+                continue
+            rank = int(match[1])
+            expected_job = original_job if rank == 1 else intake_job
+            if job_name != expected_job:
+                continue
+            saved = child / "runs" / run_id
+            if not (saved / "run.json").is_file():
+                continue
+            if rank == 1:
+                if root_present or named_r1_present:
+                    raise ValueError("Duplicate revision 1 snapshot in GitLab job archive.")
+                named_r1_present = True
+            site_dir = folder / f"{site_prefix}{run_id}-r{rank}"
+            if rank > 1 and not site_dir.is_dir():
+                raise ValueError("Accepted snapshot has no retained report.")
+            candidates_in_job.append((rank, saved, site_dir if site_dir.is_dir() else None))
+        for rank, saved, site_dir in candidates_in_job:
+            state = snapshot(saved)
+            if (state.run_id, state.revision) != (run_id, rank):
+                raise ValueError("Artifact name does not match its verified Results manifest.")
+            verified.append((state, saved, site_dir))
+    return verified
+
+
 def prepare(
     store,
     receipt,
@@ -168,33 +247,60 @@ def prepare(
     public_root="",
     *,
     original_workflow=ORIGINAL,
+    receiver_workflow=None,
     site_prefix=SITE,
     report_layout="per-run",
+    gitlab_server_url=None,
 ):
     if report_layout not in REPORT_LAYOUTS:
         raise ValueError(f"Unsupported report layout: {report_layout!r}")
+    is_gitlab = getattr(store, "provider", PROVIDER_GITHUB) == PROVIDER_GITLAB
     incoming = validated_review(
         {"inputs": json.loads((receipt / "submitted-payload.json").read_bytes())}
     )
     run_id = incoming["run_id"]
-    revision_one = f"{RESULTS}{run_id}-r1"
-    settings = {
-        "original_workflow": original_workflow or ORIGINAL,
-        "site_prefix": site_prefix or SITE,
-    }
-    originals = candidates(store, run_id, list(store.artifacts(revision_one)), **settings)
-    if not originals:
-        return None  # A receiver can accept receipts for separately published reports.
-    matches = candidates(store, run_id, list(store.artifacts()), **settings)
-    verified = []
-    for rank, artifact, site in matches:
-        folder = output / "downloads" / str(artifact["id"])
-        store.fetch(artifact, folder)
-        saved = folder / "runs" / run_id
-        state = snapshot(saved)
-        if (state.run_id, state.revision) != (run_id, rank):
-            raise ValueError("Artifact name does not match its verified Results manifest.")
-        verified.append((state, saved, site))
+    resolved_original = (
+        original_workflow
+        if original_workflow and not (is_gitlab and original_workflow == ORIGINAL)
+        else (
+            getattr(store, "producer_job", GITLAB_DEFAULT_PRODUCER_JOB) if is_gitlab else ORIGINAL
+        )
+    )
+    resolved_receiver = receiver_workflow or (
+        getattr(store, "intake_job", GITLAB_DEFAULT_INTAKE_JOB) if is_gitlab else RECEIVER
+    )
+    resolved_site_prefix = site_prefix or SITE
+    if is_gitlab:
+        verified = _collect_gitlab_snapshots(
+            store,
+            run_id,
+            output,
+            original_job=resolved_original,
+            intake_job=resolved_receiver,
+            site_prefix=resolved_site_prefix,
+        )
+        if not any(state.revision == 1 for state, _, _ in verified):
+            return None
+    else:
+        revision_one = f"{RESULTS}{run_id}-r1"
+        settings = {
+            "original_workflow": resolved_original,
+            "receiver_workflow": resolved_receiver,
+            "site_prefix": resolved_site_prefix,
+        }
+        originals = candidates(store, run_id, list(store.artifacts(revision_one)), **settings)
+        if not originals:
+            return None  # A receiver can accept receipts for separately published reports.
+        matches = candidates(store, run_id, list(store.artifacts()), **settings)
+        verified = []
+        for rank, artifact, site in matches:
+            folder = output / "downloads" / str(artifact["id"])
+            store.fetch(artifact, folder)
+            saved = folder / "runs" / run_id
+            state = snapshot(saved)
+            if (state.run_id, state.revision) != (run_id, rank):
+                raise ValueError("Artifact name does not match its verified Results manifest.")
+            verified.append((state, saved, site))
     first = select_latest_snapshot(
         run_id, (state for state, _, _ in verified if state.revision == 1)
     )
@@ -206,11 +312,16 @@ def prepare(
         previous_run, site = next(
             (saved, site) for state, saved, site in verified if state == current
         )
-        folder = output / "downloads" / "previous-report"
-        store.fetch(site, folder)
+        if isinstance(site, Path):
+            folder = site
+        else:
+            folder = output / "downloads" / "previous-report"
+            store.fetch(site, folder)
         if snapshot(folder / run_id / "runs" / run_id) != current:
             raise ValueError("Published report does not match the accepted Results snapshot.")
         prior = folder / "_receipts"
+        if prior.is_symlink() or not prior.is_dir():
+            raise ValueError("Unsafe review chain.")
         if any(path.is_symlink() for path in prior.rglob("*")):
             raise ValueError("Unsafe review chain.")
         shutil.copytree(prior, receipts)
@@ -227,16 +338,24 @@ def prepare(
     copy.mkdir()
     for name in ("accepted-review.json", "submitted-payload.json"):
         shutil.copyfile(receipt / name, copy / name)
+    submission_workflow = _submission_workflow_for_store(store, gitlab_server_url=gitlab_server_url)
+    resolved_server = (
+        gitlab_server_url or getattr(store, "server_url", GITLAB_DEFAULT_SERVER)
+        if is_gitlab
+        else None
+    )
     build(
         original.parent.parent,
         output / "site" / run_id,
         public_report_root=public_report_root_for(public_root, run_id, report_layout=report_layout),
-        submission_workflow=f"https://github.com/{store.repo}/actions/workflows/submit-review.yml",
+        submission_workflow=submission_workflow,
         allow_any_verdict=True,
         receipts=[copy],
         previous_run=previous_run,
         revision=index,
         results_output=output / "results",
+        gitlab_server_url=resolved_server,
+        intake_job=resolved_receiver if is_gitlab else None,
     )
     return f"{run_id}-r{index}"
 
@@ -250,18 +369,53 @@ def main():
     parser.add_argument("--original-workflow", default=ORIGINAL)
     parser.add_argument("--site-prefix", default=SITE)
     parser.add_argument("--report-layout", choices=REPORT_LAYOUTS, default="per-run")
+    parser.add_argument("--provider", choices=PROVIDERS, default=PROVIDER_GITHUB)
+    parser.add_argument("--gitlab-server-url", default=GITLAB_DEFAULT_SERVER)
+    parser.add_argument("--api-v4-url", default="")
+    parser.add_argument("--project-id", default="")
+    parser.add_argument("--default-branch", default="")
+    parser.add_argument("--intake-job", default=GITLAB_DEFAULT_INTAKE_JOB)
+    parser.add_argument("--producer-job", default=GITLAB_DEFAULT_PRODUCER_JOB)
     args = parser.parse_args()
-    name = prepare(
-        Store(args.repo),
-        args.receipt,
-        args.output,
-        args.public_root,
-        original_workflow=args.original_workflow,
-        site_prefix=args.site_prefix,
-        report_layout=args.report_layout,
+    provider = require_provider(args.provider)
+    if provider == PROVIDER_GITLAB:
+        store = GitLabStore(
+            args.repo,
+            server_url=args.gitlab_server_url,
+            api_v4_url=args.api_v4_url or None,
+            project_id=args.project_id or None,
+            default_branch=args.default_branch or None,
+            intake_job=args.intake_job,
+            producer_job=args.producer_job,
+        )
+        name = prepare(
+            store,
+            args.receipt,
+            args.output,
+            args.public_root,
+            original_workflow=args.producer_job,
+            receiver_workflow=args.intake_job,
+            site_prefix=args.site_prefix,
+            report_layout=args.report_layout,
+            gitlab_server_url=args.gitlab_server_url,
+        )
+    else:
+        name = prepare(
+            Store(args.repo),
+            args.receipt,
+            args.output,
+            args.public_root,
+            original_workflow=args.original_workflow,
+            site_prefix=args.site_prefix,
+            report_layout=args.report_layout,
+        )
+    output_file = (
+        os.environ.get("REVIEW_OUTPUT") or os.environ.get("GITHUB_OUTPUT")
+        if provider == PROVIDER_GITLAB
+        else os.environ.get("GITHUB_OUTPUT")
     )
-    if name:
-        with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as handle:
+    if name and output_file:
+        with Path(output_file).open("a", encoding="utf-8") as handle:
             handle.write(f"snapshot={name}\n")
 
 
