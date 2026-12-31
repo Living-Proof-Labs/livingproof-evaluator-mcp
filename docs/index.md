@@ -57,6 +57,11 @@ Follow the full walkthrough in [Review a run](review-a-run.md).
   real G1 hallway runs with posted Human + Agent reviews.
 - [Interactive system-test report](https://docs.livingprooflabs.com/livingproof-evaluator-mcp/system-test/index.html):
   open **AI Agent** to see the panel and copy the review prompt.
+- [Versioned mock system-test reports](https://docs.livingprooflabs.com/livingproof-evaluator-mcp/reports/):
+  per-release mock system-test reports retained across publishes (default 10
+  versions and 950 MB site size guard), separate from the real G1 hallway
+  history above. Pull request previews and hallway history refreshes preserve
+  published version directories.
 
 <figure markdown="span">
   <img src="static/review-evaluator-row.png" alt="The G1 MuJoCo hallway run history listing three runs, each with marks for the automated checks, the AI Agent offer, and Human + Agent reviews.">
