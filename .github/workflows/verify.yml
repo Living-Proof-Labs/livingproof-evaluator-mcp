@@ -146,7 +146,7 @@ jobs:
           if-no-files-found: error
   release-candidate:
     if: github.event_name == 'pull_request' && github.base_ref == 'main'
-    uses: Living-Proof-Labs/release-action/.github/workflows/semantic-release-candidate.yml@244c1c8ada5ec28db4ace5be1e7e67e5678f1b8d # v1.5.33
+    uses: Living-Proof-Labs/release-action/.github/workflows/semantic-release-candidate.yml@f6573317d9cf29e49bfd202e32b669cb5af0f1d9 # v1.5.34
   package-candidate:
     needs: release-candidate
     if: >-
@@ -167,7 +167,7 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
       - name: Build candidate wheel, source archive and checksums
-        uses: Living-Proof-Labs/pypi-action/.github/actions/package-python@8d0ecb1ce7d4f0239622cf24e6de04314d25dafe # v1.4.12
+        uses: Living-Proof-Labs/pypi-action/.github/actions/package-python@69f16ab7687c9876f852408ebda34790c08775af # v1.4.13
         with:
           version: ${{ needs.release-candidate.outputs.pep440-version }}
           smoke-import: livingproof_evaluator_mcp.cli
@@ -215,7 +215,7 @@ jobs:
     timeout-minutes: 5
     permissions: {}
     steps:
-      - uses: Living-Proof-Labs/release-action/.github/actions/verification-gate@244c1c8ada5ec28db4ace5be1e7e67e5678f1b8d # v1.5.33
+      - uses: Living-Proof-Labs/release-action/.github/actions/verification-gate@f6573317d9cf29e49bfd202e32b669cb5af0f1d9 # v1.5.34
         with:
           needs: ${{ toJSON(needs) }}
           required-jobs: verify, release-candidate, package-candidate
