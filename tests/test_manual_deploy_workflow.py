@@ -98,6 +98,10 @@ def test_versioned_reports_publish_and_preserve_previous() -> None:
     assert preserve_idx < assemble_idx < hallway_idx
 
     previews_text = (WORKFLOWS / "manual-previews.yml").read_text()
+    preview_build = _step_block(previews_text, "Build released manual from verified tag")
+    assert "MANUAL_VERSION: ${{ steps.release.outputs.version }}" in preview_build
+    assert "SOURCE_COMMIT: ${{ steps.release.outputs.commit }}" in preview_build
+
     preview_preserve = _step_block(previews_text, "Preserve published versioned reports")
     assert f"uses: {report_prefix}{pin}" in preview_preserve
     assert "preserve-previous: 'true'" in preview_preserve
