@@ -40,27 +40,27 @@ jobs:
       artifact-id: ${{ steps.results.outputs.artifact-id }}
     steps:
       - name: Set up Living Proof
-        uses: Living-Proof-Labs/livingproof/.github/actions/system-test@c80198fdbe65543e6d575d44e879935a9e596233 # v17.9.26
+        uses: Living-Proof-Labs/livingproof/.github/actions/system-test@7bbd0777213c7333b5edc29666403b8e17eab721 # v17.9.33
         with:
           step: setup-shim
           image: ${{ env.RUNTIME }}
 
       - name: Find the mock evaluator
         id: evaluator
-        uses: Living-Proof-Labs/livingproof/.github/actions/system-test@c80198fdbe65543e6d575d44e879935a9e596233 # v17.9.26
+        uses: Living-Proof-Labs/livingproof/.github/actions/system-test@7bbd0777213c7333b5edc29666403b8e17eab721 # v17.9.33
         with:
           step: check-image
           image: ${{ env.RUNTIME }}
 
       - name: Stage the mock configuration
         id: trial
-        uses: Living-Proof-Labs/livingproof/.github/actions/system-test@c80198fdbe65543e6d575d44e879935a9e596233 # v17.9.26
+        uses: Living-Proof-Labs/livingproof/.github/actions/system-test@7bbd0777213c7333b5edc29666403b8e17eab721 # v17.9.33
         with:
           step: stage-config
 
       - name: Verify mock robot and simulator
         id: verify
-        uses: Living-Proof-Labs/verify-action@af286f841b5d735098820663df6559c17e262b66 # v2.0.25
+        uses: Living-Proof-Labs/verify-action@71b0e4a24060ef405b2f87d6c7dac1fcf597c34d # v2.0.26
         with:
           commit: ${{ github.event.pull_request.head.sha || github.sha }}
           config: ${{ steps.trial.outputs.config-path }}
@@ -70,7 +70,7 @@ jobs:
           sim: mock
 
       - name: Check the mock verdict and evidence
-        uses: Living-Proof-Labs/livingproof/.github/actions/system-test@c80198fdbe65543e6d575d44e879935a9e596233 # v17.9.26
+        uses: Living-Proof-Labs/livingproof/.github/actions/system-test@7bbd0777213c7333b5edc29666403b8e17eab721 # v17.9.33
         with:
           step: verify-verdict
           expected: PASS
@@ -191,7 +191,7 @@ jobs:
           retention-days: 7
 
       - name: Render the exact saved Results artifact
-        uses: Living-Proof-Labs/report-action@10d18ce64b24ab76542a3ca64db9d0eaac82f75d # v1.10.19
+        uses: Living-Proof-Labs/report-action@6d6fa9e91196ab461478bd907c1e0307e38fc2c3 # v1.11.1
         with:
           target: ${{ github.repository }}#${{ steps.offer.outputs.artifact-id || steps.offer-saved.outputs.artifact-id }}
           image: ${{ env.RUNTIME }}
@@ -294,7 +294,7 @@ jobs:
           retention-days: 7
           if-no-files-found: error
       - name: Render the exact synthetic proof artifact with the released MCP view
-        uses: Living-Proof-Labs/report-action@10d18ce64b24ab76542a3ca64db9d0eaac82f75d # v1.10.19
+        uses: Living-Proof-Labs/report-action@6d6fa9e91196ab461478bd907c1e0307e38fc2c3 # v1.11.1
         with:
           target: ${{ github.repository }}#${{ steps.result.outputs.artifact-id }}
           image: ghcr.io/living-proof-labs/livingproof
