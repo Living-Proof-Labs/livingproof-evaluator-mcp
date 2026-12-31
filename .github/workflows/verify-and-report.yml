@@ -60,7 +60,7 @@ jobs:
 
       - name: Verify mock robot and simulator
         id: verify
-        uses: Living-Proof-Labs/verify-action@71b0e4a24060ef405b2f87d6c7dac1fcf597c34d # v2.0.26
+        uses: Living-Proof-Labs/verify-action@2e389f2416c01ba602dc2adc6989a6c348dcb6a8 # v2.0.27
         with:
           commit: ${{ github.event.pull_request.head.sha || github.sha }}
           config: ${{ steps.trial.outputs.config-path }}
@@ -191,7 +191,7 @@ jobs:
           retention-days: 7
 
       - name: Render the exact saved Results artifact
-        uses: Living-Proof-Labs/report-action@6d6fa9e91196ab461478bd907c1e0307e38fc2c3 # v1.11.1
+        uses: Living-Proof-Labs/report-action@ada72b381a1933eac04a137e4b9a16392692a2c1 # v1.11.2
         with:
           target: ${{ github.repository }}#${{ steps.offer.outputs.artifact-id || steps.offer-saved.outputs.artifact-id }}
           image: ${{ env.RUNTIME }}
@@ -294,7 +294,7 @@ jobs:
           retention-days: 7
           if-no-files-found: error
       - name: Render the exact synthetic proof artifact with the released MCP view
-        uses: Living-Proof-Labs/report-action@6d6fa9e91196ab461478bd907c1e0307e38fc2c3 # v1.11.1
+        uses: Living-Proof-Labs/report-action@ada72b381a1933eac04a137e4b9a16392692a2c1 # v1.11.2
         with:
           target: ${{ github.repository }}#${{ steps.result.outputs.artifact-id }}
           image: ghcr.io/living-proof-labs/livingproof
