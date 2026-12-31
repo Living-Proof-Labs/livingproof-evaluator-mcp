@@ -55,6 +55,9 @@ jobs:
       - name: Build released manual from verified tag
         if: steps.release.outputs.has-release == 'true'
         uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/build-manual@856253386a6bb337bca892f25aa7b76d5c54e6a5 # v2.13.1
+        env:
+          MANUAL_VERSION: ${{ steps.release.outputs.version }}
+          SOURCE_COMMIT: ${{ steps.release.outputs.commit }}
         with:
           mode: release
           version: ${{ steps.release.outputs.version }}
