@@ -291,6 +291,7 @@ def main():
                     "Set REVIEW_RECEIPT_DIR to the directory where the receipt should be written."
                 )
             intake_job = os.environ.get("REVIEW_INTAKE_JOB") or GITLAB_DEFAULT_INTAKE_JOB
+            auth_headers = gitlab_auth_headers(os.environ)
             store = GitLabStore(
                 os.environ["CI_PROJECT_PATH"],
                 server_url=os.environ["CI_SERVER_URL"],
@@ -298,11 +299,23 @@ def main():
                 project_id=os.environ["CI_PROJECT_ID"],
                 default_branch=os.environ["CI_DEFAULT_BRANCH"],
                 intake_job=intake_job,
-                auth_headers=gitlab_auth_headers(os.environ),
+                auth_headers=auth_headers,
             )
             store.project_info()
-            job = store.fetch_job(os.environ["CI_JOB_ID"])
+            if any(name.casefold() == "job-token" for name in auth_headers):
+                job = store.fetch_current_job(os.environ["CI_JOB_ID"])
+            else:
+                job = store.fetch_job(os.environ["CI_JOB_ID"])
+            pipeline_ref = job.get("pipeline")
+            if (
+                not isinstance(pipeline_ref, dict)
+                or str(pipeline_ref.get("id")) != os.environ["CI_PIPELINE_ID"]
+            ):
+                raise ValueError("GitLab job pipeline ID does not match the running pipeline.")
             pipeline_jobs = store.fetch_pipeline_jobs(os.environ["CI_PIPELINE_ID"])
+            job, pipeline_jobs = store.enrich_job(
+                job, pipeline_jobs, require_manual=True, check_first_attempt=True
+            )
             accepted = receive_gitlab(
                 os.environ,
                 event,
