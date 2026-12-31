@@ -37,24 +37,42 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          ref: refs/heads/main
-          persist-credentials: false
       - name: Find the latest published release
         id: release
         uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/resolve-latest-release@05bf8df31bf9a999aa0a72944fe9f7c33650cf68 # v2.9.8
+      - name: Check out verified release tag
+        if: steps.release.outputs.has-release == 'true'
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: refs/tags/${{ steps.release.outputs.tag }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify release commit
+        if: steps.release.outputs.has-release == 'true'
+        env:
+          RELEASE_COMMIT: ${{ steps.release.outputs.commit }}
+        run: test "$(git rev-parse HEAD)" = "$RELEASE_COMMIT"
+      - name: Build released manual from verified tag
+        if: steps.release.outputs.has-release == 'true'
+        uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/build-manual@05bf8df31bf9a999aa0a72944fe9f7c33650cf68 # v2.9.8
+        with:
+          mode: release
+          version: ${{ steps.release.outputs.version }}
+          release-tag: ${{ steps.release.outputs.tag }}
+          source-commit: ${{ steps.release.outputs.commit }}
       - name: Assemble the released manual and open PR previews
+        id: assemble
+        if: steps.release.outputs.has-release == 'true'
         uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/publish-pr-previews@05bf8df31bf9a999aa0a72944fe9f7c33650cf68 # v2.9.8
         with:
+          main-dir: artifacts/manual/html
           preview-workflow: manual.yml
-          release-workflow: release.yml
-          release-tag: ${{ steps.release.outputs.tag }}
-          release-commit: ${{ steps.release.outputs.commit }}
           output-dir: ${{ runner.temp }}/combined-site
           artifact-name: github-pages-${{ github.run_attempt }}
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
+        if: steps.release.outputs.has-release == 'true' && steps.assemble.outputs.published == 'true'
       - name: Add the retained G1 hallway reports
+        if: steps.release.outputs.has-release == 'true' && steps.assemble.outputs.published == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -63,12 +81,14 @@ jobs:
             python tools/publish-g1-history.py \
             --repo "$GITHUB_REPOSITORY" --site "$RUNNER_TEMP/combined-site"
       - name: Upload the manual, previews, and G1 history
+        if: steps.release.outputs.has-release == 'true' && steps.assemble.outputs.published == 'true'
         uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           name: github-pages-with-g1-${{ github.run_attempt }}
           path: ${{ runner.temp }}/combined-site
           include-hidden-files: true
       - name: Deploy to GitHub Pages
+        if: steps.release.outputs.has-release == 'true' && steps.assemble.outputs.published == 'true'
         id: deployment
         uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/deploy-pages@05bf8df31bf9a999aa0a72944fe9f7c33650cf68 # v2.9.8
         with:
