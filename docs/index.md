@@ -71,3 +71,19 @@ Follow the full walkthrough in [Review a run](review-a-run.md).
 - [Design and architecture](../README.md)
 - [Contribute](contribute.md)
 - [Living Proof Labs documentation](https://docs.livingprooflabs.com/)
+
+## Versioned report publishing
+
+`python -m livingproof_evaluator_mcp.versioned_reports` publishes all saved
+results of each completed default-branch qualification workflow under
+`reports/<version>/` in a built site. Run it after building the site and its
+rolling viewer at `docs/reports/`:
+
+```sh
+python -m livingproof_evaluator_mcp.versioned_reports --repo owner/repo --workflow qualify.yml --site artifacts/manual/html --previous-site https://example.com/project/
+```
+
+The workflow file must declare the qualified image in its `RUNTIME` environment
+variable. The command restores earlier versions from the previous site, replaces
+a version when a newer completed main run qualified it again, and stops if an
+earlier published file cannot be restored.
