@@ -981,12 +981,18 @@ def test_realistic_rest_plus_graphql_enrichment_and_trusted() -> None:
         extra_nodes: list[dict] | None = None,
         gql_user_id: int = ACTOR_ID,
         gql_pipeline_user: dict | None = None,
+        gql_sha: str = SHA,
+        gql_project_id: int = PROJECT_ID,
+        gql_project_path: str = PROJECT_PATH,
     ):
         pages = [
             {
                 "project": {
+                    "id": f"gid://gitlab/Project/{gql_project_id}",
+                    "fullPath": gql_project_path,
                     "pipeline": {
                         "id": f"gid://gitlab/Ci::Pipeline/{PIPELINE_ID}",
+                        "sha": gql_sha,
                         "ref": "main",
                         "source": "web",
                         "user": gql_pipeline_user
@@ -1004,13 +1010,16 @@ def test_realistic_rest_plus_graphql_enrichment_and_trusted() -> None:
                                 }
                             ],
                         },
-                    }
+                    },
                 }
             },
             {
                 "project": {
+                    "id": f"gid://gitlab/Project/{gql_project_id}",
+                    "fullPath": gql_project_path,
                     "pipeline": {
                         "id": f"gid://gitlab/Ci::Pipeline/{PIPELINE_ID}",
+                        "sha": gql_sha,
                         "ref": "main",
                         "source": "web",
                         "user": gql_pipeline_user
@@ -1019,7 +1028,7 @@ def test_realistic_rest_plus_graphql_enrichment_and_trusted() -> None:
                             "pageInfo": {"hasNextPage": False, "endCursor": None},
                             "nodes": extra_nodes or [],
                         },
-                    }
+                    },
                 }
             },
         ]
@@ -1049,10 +1058,16 @@ def test_realistic_rest_plus_graphql_enrichment_and_trusted() -> None:
     assert seen == [None, "cursor-1"]
 
     # Non-manual job, retried job, mismatched job user, mismatched pipeline user,
-    # and same-name non-build bridge job must all fail closed.
+    # mismatched project/sha, and same-name non-build bridge job must all fail closed.
     assert make_store(make_graphql(manual_job=False)[0]).trusted(JOB_ID, "submit-review") is False
     assert make_store(make_graphql(retried=True)[0]).trusted(JOB_ID, "submit-review") is False
     assert make_store(make_graphql(gql_user_id=999)[0]).trusted(JOB_ID, "submit-review") is False
+    assert make_store(make_graphql(gql_sha="c" * 40)[0]).trusted(JOB_ID, "submit-review") is False
+    assert make_store(make_graphql(gql_project_id=999)[0]).trusted(JOB_ID, "submit-review") is False
+    assert (
+        make_store(make_graphql(gql_project_path="other/proj")[0]).trusted(JOB_ID, "submit-review")
+        is False
+    )
     assert (
         make_store(
             make_graphql(gql_pipeline_user={"id": "gid://gitlab/User/999", "username": "other"})[0]
@@ -1071,6 +1086,36 @@ def test_realistic_rest_plus_graphql_enrichment_and_trusted() -> None:
         make_store(make_graphql(extra_nodes=[bridge])[0]).trusted(JOB_ID, "submit-review") is False
     )
 
+    # Duplicate GraphQL build ID across pages must fail closed (even if page 2 flips flags).
+    dup_node = {
+        "id": f"gid://gitlab/Ci::Build/{JOB_ID}",
+        "name": "submit-review",
+        "status": "SUCCESS",
+        "manualJob": True,
+        "retried": False,
+        "userId": f"gid://gitlab/User/{ACTOR_ID}",
+    }
+    with pytest.raises(ValueError, match="duplicate job"):
+        make_store(
+            make_graphql(manual_job=False, retried=True, extra_nodes=[dup_node])[0]
+        ).fetch_pipeline_job_flags(PIPELINE_ID)
+
+    # GraphQL-only earlier attempt omitted from REST pipeline_jobs must fail closed.
+    gql_only_attempt1 = {
+        "id": f"gid://gitlab/Ci::Build/{JOB_ID - 1}",
+        "name": "submit-review",
+        "status": "SUCCESS",
+        "manualJob": True,
+        "retried": True,
+        "userId": f"gid://gitlab/User/{ACTOR_ID}",
+    }
+    assert (
+        make_store(make_graphql(extra_nodes=[gql_only_attempt1])[0]).trusted(
+            JOB_ID, "submit-review"
+        )
+        is False
+    )
+
     # Conflicting pre-existing REST pipeline user or looping cursor must fail closed.
     other_pipeline = _realistic_pipeline_detail(user_id=999, username="other")
     bad_rest = rest_responses | {f"/projects/{PROJECT_ID}/pipelines/{PIPELINE_ID}": other_pipeline}
@@ -1085,8 +1130,11 @@ def test_realistic_rest_plus_graphql_enrichment_and_trusted() -> None:
     def looping_gql(_url: str, _hdr: dict[str, str], _q: str, _vars: dict):
         return {
             "project": {
+                "id": f"gid://gitlab/Project/{PROJECT_ID}",
+                "fullPath": PROJECT_PATH,
                 "pipeline": {
                     "id": f"gid://gitlab/Ci::Pipeline/{PIPELINE_ID}",
+                    "sha": SHA,
                     "ref": "main",
                     "source": "web",
                     "user": {"id": f"gid://gitlab/User/{ACTOR_ID}", "username": ACTOR},
@@ -1094,7 +1142,7 @@ def test_realistic_rest_plus_graphql_enrichment_and_trusted() -> None:
                         "pageInfo": {"hasNextPage": True, "endCursor": "same-cursor"},
                         "nodes": [],
                     },
-                }
+                },
             }
         }
 
@@ -1109,18 +1157,7 @@ def test_realistic_rest_plus_graphql_enrichment_and_trusted() -> None:
             rest_job,
         ]
     }
-    gql_retry, _ = make_graphql(
-        extra_nodes=[
-            {
-                "id": f"gid://gitlab/Ci::Build/{JOB_ID - 1}",
-                "name": "submit-review",
-                "status": "SUCCESS",
-                "manualJob": True,
-                "retried": True,
-                "userId": f"gid://gitlab/User/{ACTOR_ID}",
-            }
-        ]
-    )
+    gql_retry, _ = make_graphql(extra_nodes=[gql_only_attempt1])
     assert (
         make_store(
             gql_retry,
@@ -1128,6 +1165,79 @@ def test_realistic_rest_plus_graphql_enrichment_and_trusted() -> None:
         ).trusted(JOB_ID, "submit-review")
         is False
     )
+
+
+def test_enrich_job_with_metadata_guards_and_non_mutation() -> None:
+    rest_job = _realistic_rest_job()
+    rest_entries = [_realistic_rest_job()]
+    pipeline_detail = _realistic_pipeline_detail()
+    gql_data = {
+        "pipeline": {
+            "id": PIPELINE_ID,
+            "project_id": PROJECT_ID,
+            "sha": SHA,
+            "ref": "main",
+            "source": "web",
+            "user": {"id": ACTOR_ID, "username": ACTOR},
+        },
+        "jobs": {
+            JOB_ID: {
+                "name": "submit-review",
+                "manualJob": True,
+                "retried": False,
+                "user_id": ACTOR_ID,
+            }
+        },
+        "non_build_names": frozenset(),
+    }
+    enriched_job, enriched_entries = gitlab_ci.enrich_job_with_metadata(
+        rest_job, rest_entries, pipeline_detail=pipeline_detail, graphql_data=gql_data
+    )
+    assert "when" not in rest_job
+    assert "retried" not in rest_job
+    assert "user" not in rest_job["pipeline"]
+    assert "retried" not in rest_entries[0]
+    assert enriched_job["when"] == "manual"
+    assert enriched_job["retried"] is False
+    assert enriched_entries[0]["retried"] is False
+
+    # String non_build_names must not do substring matching.
+    with pytest.raises(TypeError, match="non_build_names"):
+        gitlab_ci.enrich_job_with_metadata(
+            rest_job, rest_entries, graphql_data=gql_data | {"non_build_names": "submit-review"}
+        )
+
+    # GraphQL-only same-name entry rejected directly.
+    extra_gql = gql_data | {
+        "jobs": gql_data["jobs"]
+        | {
+            JOB_ID - 1: {
+                "name": "submit-review",
+                "manualJob": True,
+                "retried": True,
+                "user_id": ACTOR_ID,
+            }
+        }
+    }
+    with pytest.raises(ValueError, match="missing from REST"):
+        gitlab_ci.enrich_job_with_metadata(rest_job, rest_entries, graphql_data=extra_gql)
+
+    # Empty when string and retried conflict rejected.
+    with pytest.raises(ValueError, match="manualJob flag"):
+        gitlab_ci.enrich_job_with_metadata(
+            rest_job | {"when": ""}, rest_entries, graphql_data=gql_data
+        )
+    with pytest.raises(ValueError, match="retried flag"):
+        gitlab_ci.enrich_job_with_metadata(
+            rest_job, [rest_entries[0] | {"retried": True}], graphql_data=gql_data
+        )
+
+    # Missing GraphQL pipeline user when REST already supplied user fails cross-check.
+    gql_no_user = gql_data | {"pipeline": gql_data["pipeline"] | {"user": None}}
+    with pytest.raises(ValueError, match="missing user metadata"):
+        gitlab_ci.enrich_job_with_metadata(
+            rest_job, rest_entries, pipeline_detail=pipeline_detail, graphql_data=gql_no_user
+        )
 
 
 def test_fetch_current_job_and_submit_review_main_tokens(
@@ -1139,16 +1249,18 @@ def test_fetch_current_job_and_submit_review_main_tokens(
     rest_job = _realistic_rest_job(status="running")
     pipeline_detail = _realistic_pipeline_detail()
     calls: list[str] = []
+    real_graphql = gitlab_ci._gitlab_post_graphql
 
     def fake_get_json(url: str, headers: dict[str, str]):
         suffix = url.removeprefix(f"{SERVER_URL}/api/v4")
+        is_job_token = any(k.casefold() == "job-token" for k in headers)
         calls.append(f"{next(iter(headers))}:{suffix}")
         if suffix == f"/projects/{PROJECT_ID}":
             return _project_record(), ""
         if suffix == "/job":
             return rest_job, ""
         if suffix == f"/projects/{PROJECT_ID}/jobs/{JOB_ID}":
-            if "JOB-TOKEN" in headers:
+            if is_job_token:
                 raise AssertionError("JOB-TOKEN must use GET /job, not /projects/:id/jobs/:id")
             return rest_job, ""
         if suffix == f"/projects/{PROJECT_ID}/pipelines/{PIPELINE_ID}":
@@ -1162,11 +1274,14 @@ def test_fetch_current_job_and_submit_review_main_tokens(
 
     def fake_graphql(url: str, headers: dict[str, str], _q: str, _vars: dict):
         if any(k.casefold() == "job-token" for k in headers):
-            return gitlab_ci._gitlab_post_graphql(url, headers, _q, _vars)
+            return real_graphql(url, headers, _q, _vars)
         return {
             "project": {
+                "id": f"gid://gitlab/Project/{PROJECT_ID}",
+                "fullPath": PROJECT_PATH,
                 "pipeline": {
                     "id": f"gid://gitlab/Ci::Pipeline/{PIPELINE_ID}",
+                    "sha": SHA,
                     "ref": "main",
                     "source": "web",
                     "user": {"id": f"gid://gitlab/User/{ACTOR_ID}", "username": ACTOR},
@@ -1183,7 +1298,7 @@ def test_fetch_current_job_and_submit_review_main_tokens(
                             }
                         ],
                     },
-                }
+                },
             }
         }
 
@@ -1202,6 +1317,8 @@ def test_fetch_current_job_and_submit_review_main_tokens(
 
     monkeypatch.setattr(gitlab_ci, "_gitlab_get_json", fake_get_json)
     monkeypatch.setattr(gitlab_ci, "_gitlab_post_graphql", fake_graphql)
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+    monkeypatch.delenv("REVIEW_OUTPUT", raising=False)
 
     env_inputs = {
         "REVIEW_RUN_ID": payload["run_id"],
@@ -1211,6 +1328,7 @@ def test_fetch_current_job_and_submit_review_main_tokens(
         "REVIEW_RATIONALE": payload["rationale"],
         "REVIEW_ASSISTING_CLIENT": payload["assisting_client"],
         "REVIEW_RECEIPT_DIR": str(tmp_path / "receipt-job"),
+        "REVIEW_OUTPUT": str(tmp_path / "review-output"),
     }
 
     # CI_JOB_TOKEN path uses GET /job and fails closed honestly when GraphQL is unavailable.

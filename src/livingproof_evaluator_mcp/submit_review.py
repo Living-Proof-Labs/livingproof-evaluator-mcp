@@ -306,6 +306,12 @@ def main():
                 job = store.fetch_current_job(os.environ["CI_JOB_ID"])
             else:
                 job = store.fetch_job(os.environ["CI_JOB_ID"])
+            pipeline_ref = job.get("pipeline")
+            if (
+                not isinstance(pipeline_ref, dict)
+                or str(pipeline_ref.get("id")) != os.environ["CI_PIPELINE_ID"]
+            ):
+                raise ValueError("GitLab job pipeline ID does not match the running pipeline.")
             pipeline_jobs = store.fetch_pipeline_jobs(os.environ["CI_PIPELINE_ID"])
             job, pipeline_jobs = store.enrich_job(
                 job, pipeline_jobs, require_manual=True, check_first_attempt=True

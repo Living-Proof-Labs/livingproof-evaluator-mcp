@@ -45,6 +45,7 @@ _GITHUB_SUBMISSION_URL = re.compile(
     r"/actions/workflows/submit-review\.yml"
 )
 _SHA = re.compile(r"[0-9a-fA-F]{40,64}")
+_GID_PROJECT = re.compile(r"gid://gitlab/Project/([1-9][0-9]*)")
 _GID_PIPELINE = re.compile(r"gid://gitlab/Ci::Pipeline/([1-9][0-9]*)")
 _GID_BUILD = re.compile(r"gid://gitlab/Ci::Build/([1-9][0-9]*)")
 _GID_USER = re.compile(r"gid://gitlab/User/([1-9][0-9]*)")
@@ -52,8 +53,11 @@ _GID_USER = re.compile(r"gid://gitlab/User/([1-9][0-9]*)")
 _PIPELINE_JOB_FLAGS_QUERY = """
 query($path: ID!, $pipelineId: CiPipelineID!, $after: String) {
   project(fullPath: $path) {
+    id
+    fullPath
     pipeline(id: $pipelineId) {
       id
+      sha
       ref
       source
       user { id username }
@@ -517,6 +521,22 @@ def enrich_job_with_metadata(
             or gql_pipeline.get("source") != pipeline_source
         ):
             raise ValueError("GitLab GraphQL pipeline metadata does not match the REST job record.")
+        if (
+            "project_id" in gql_pipeline
+            and gql_pipeline["project_id"] is not None
+            and _positive_int(gql_pipeline["project_id"]) != project_id
+        ):
+            raise ValueError("GitLab GraphQL project ID does not match the REST job record.")
+        if "sha" in gql_pipeline and gql_pipeline["sha"] is not None:
+            gql_sha = gql_pipeline["sha"]
+            if (
+                not isinstance(gql_sha, str)
+                or not isinstance(pipeline_sha, str)
+                or not _SHA.fullmatch(gql_sha)
+                or not _SHA.fullmatch(pipeline_sha)
+                or gql_sha.casefold() != pipeline_sha.casefold()
+            ):
+                raise ValueError("GitLab GraphQL pipeline SHA does not match the REST job record.")
         gql_user = gql_pipeline.get("user")
         if isinstance(gql_user, Mapping):
             if "user" in enriched_pipeline and enriched_pipeline["user"] is not None:
@@ -528,11 +548,15 @@ def enrich_job_with_metadata(
                 enriched_pipeline["user"] = dict(gql_user)
         elif gql_user is not None:
             raise ValueError("GitLab GraphQL pipeline user metadata is malformed.")
+        elif isinstance(enriched_pipeline.get("user"), Mapping):
+            raise ValueError("GitLab GraphQL pipeline is missing user metadata to cross-check.")
 
         job_name = enriched_job.get("name")
         if not isinstance(job_name, str) or not job_name:
             raise ValueError("GitLab job is missing a valid name.")
         gql_other_names = graphql_data.get("non_build_names", ())
+        if not isinstance(gql_other_names, (set, frozenset, list, tuple)):
+            raise TypeError("GitLab GraphQL non_build_names must be a collection of job names.")
         if job_name in gql_other_names:
             raise ValueError(
                 "GitLab GraphQL reports a non-build job with the same name in this pipeline."
@@ -553,14 +577,15 @@ def enrich_job_with_metadata(
                 raise TypeError(
                     f"GitLab GraphQL job {tid} is missing boolean manualJob or retried flags."
                 )
-            gql_user_id = _positive_int(flags.get("user_id"))
+            raw_gql_user_id = flags.get("user_id")
+            if raw_gql_user_id is not None and _positive_int(raw_gql_user_id) is None:
+                raise ValueError(f"GitLab GraphQL user ID for job {tid} is malformed.")
+            gql_user_id = _positive_int(raw_gql_user_id) if raw_gql_user_id is not None else None
             target_user = target.get("user")
-            if (
-                gql_user_id is not None
-                and isinstance(target_user, Mapping)
-                and _positive_int(target_user.get("id")) not in (None, gql_user_id)
-            ):
-                raise ValueError(f"GitLab GraphQL user ID for job {tid} conflicts with REST.")
+            if gql_user_id is not None and isinstance(target_user, Mapping):
+                rest_user_id = _positive_int(target_user.get("id"))
+                if rest_user_id is None or rest_user_id != gql_user_id:
+                    raise ValueError(f"GitLab GraphQL user ID for job {tid} conflicts with REST.")
             if "retried" in target:
                 if target["retried"] is not retried_flag:
                     raise ValueError(f"GitLab GraphQL retried flag for job {tid} conflicts.")
@@ -569,22 +594,52 @@ def enrich_job_with_metadata(
             derived_when = "manual" if manual_flag else "automatic"
             if "when" in target and target["when"] is not None:
                 actual_when = target["when"]
-                if (actual_when == "manual") != manual_flag:
+                if (
+                    not isinstance(actual_when, str)
+                    or not actual_when
+                    or (actual_when == "manual") != manual_flag
+                ):
                     raise ValueError(f"GitLab GraphQL manualJob flag for job {tid} conflicts.")
             elif is_primary:
                 target["when"] = derived_when
 
         _apply_flags(enriched_job, is_primary=True)
+        rest_same_name_ids: set[int] = set()
         for entry in enriched_jobs:
             if entry.get("name") == job_name:
                 entry_pipeline = entry.get("pipeline")
-                if (
-                    isinstance(entry_pipeline, Mapping)
-                    and entry_pipeline.get("id") is not None
-                    and _positive_int(entry_pipeline.get("id")) != pipeline_id
-                ):
-                    raise ValueError("GitLab pipeline job history contains a mismatched pipeline.")
+                if entry_pipeline is not None:
+                    if not isinstance(entry_pipeline, Mapping):
+                        raise TypeError(
+                            "GitLab pipeline job history contains a non-mapping pipeline."
+                        )
+                    if (
+                        entry_pipeline.get("id") is not None
+                        and _positive_int(entry_pipeline.get("id")) != pipeline_id
+                    ):
+                        raise ValueError(
+                            "GitLab pipeline job history contains a mismatched pipeline."
+                        )
+                    if (
+                        entry_pipeline.get("project_id") is not None
+                        and _positive_int(entry_pipeline.get("project_id")) != project_id
+                    ):
+                        raise ValueError(
+                            "GitLab pipeline job history contains a mismatched project."
+                        )
                 _apply_flags(entry, is_primary=(entry.get("id") == enriched_job.get("id")))
+                rest_same_name_ids.add(int(entry["id"]))
+
+        gql_same_name_ids = {
+            gid
+            for gid, flags in gql_jobs.items()
+            if isinstance(flags, Mapping) and flags.get("name") == job_name
+        }
+        if not gql_same_name_ids <= rest_same_name_ids:
+            raise ValueError(
+                f"GitLab GraphQL reports {job_name!r} job entries missing from REST "
+                "pipeline history."
+            )
 
     return enriched_job, enriched_jobs
 
@@ -1036,6 +1091,14 @@ class GitLabStore:
             raise ValueError("GitLab GET /job response is missing a positive integer job ID.")
         if expected_job_id is not None and str(job_id) != str(expected_job_id):
             raise ValueError("GitLab GET /job record does not match the running job ID.")
+        expected_project = self._project_id or self._expected_project_id
+        pipeline = job.get("pipeline")
+        if (
+            expected_project is not None
+            and isinstance(pipeline, Mapping)
+            and _positive_int(pipeline.get("project_id")) != expected_project
+        ):
+            raise ValueError("GitLab GET /job pipeline does not belong to this project.")
         self._jobs[job_id] = job
         return job
 
@@ -1071,6 +1134,7 @@ class GitLabStore:
         pipeline_meta: dict[str, Any] | None = None
         jobs_by_id: dict[int, dict[str, Any]] = {}
         non_build_names: set[str] = set()
+        expected_project = self._project_id or self._expected_project_id
         for page_index in range(_MAX_API_PAGES):
             data = self._graphql_fetcher(
                 url,
@@ -1082,8 +1146,23 @@ class GitLabStore:
                 raise TypeError("GitLab GraphQL response must be a mapping.")
             project = data.get("project")
             gql_pipeline = project.get("pipeline") if isinstance(project, Mapping) else None
-            if not isinstance(gql_pipeline, Mapping):
+            if not isinstance(project, Mapping) or not isinstance(gql_pipeline, Mapping):
                 raise TypeError(f"GitLab GraphQL did not return pipeline {numeric}.")
+            gql_project_id = None
+            if "id" in project and project["id"] is not None:
+                gql_project_id = _parse_gid(project["id"], _GID_PROJECT)
+                if gql_project_id is None or (
+                    expected_project is not None and gql_project_id != expected_project
+                ):
+                    raise ValueError(
+                        "GitLab GraphQL project ID does not match the configured project."
+                    )
+            if "fullPath" in project and project["fullPath"] is not None:
+                full_path = project["fullPath"]
+                if not isinstance(full_path, str) or full_path.casefold() != self.repo.casefold():
+                    raise ValueError(
+                        "GitLab GraphQL project path does not match the configured project."
+                    )
             gql_pid = _parse_gid(gql_pipeline.get("id"), _GID_PIPELINE)
             if gql_pid != numeric:
                 raise ValueError("GitLab GraphQL pipeline ID does not match the requested ID.")
@@ -1099,6 +1178,8 @@ class GitLabStore:
                 raise ValueError("GitLab GraphQL pipeline user metadata is malformed.")
             current_meta = {
                 "id": gql_pid,
+                "project_id": gql_project_id,
+                "sha": gql_pipeline.get("sha"),
                 "ref": gql_pipeline.get("ref"),
                 "source": gql_pipeline.get("source"),
                 "user": gql_user,
@@ -1122,6 +1203,10 @@ class GitLabStore:
                     if isinstance(node_name, str) and node_name:
                         non_build_names.add(node_name)
                     continue
+                if build_id in jobs_by_id:
+                    raise ValueError(
+                        f"GitLab GraphQL returned duplicate job {build_id} across pages."
+                    )
                 manual_flag = node.get("manualJob")
                 retried_flag = node.get("retried")
                 if not isinstance(manual_flag, bool) or not isinstance(retried_flag, bool):
@@ -1184,6 +1269,9 @@ class GitLabStore:
         check_first_attempt: bool = True,
     ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         """Fill REST-omitted ``pipeline.user``, ``when``, and ``retried`` from GitLab APIs."""
+        if not isinstance(job, Mapping) or isinstance(pipeline_jobs, (str, bytes)):
+            raise TypeError("GitLab job mapping and pipeline job list are required.")
+        pipeline_jobs_list = list(pipeline_jobs)
         pipeline = job.get("pipeline")
         if not isinstance(pipeline, Mapping):
             raise TypeError("GitLab job is missing pipeline metadata.")
@@ -1191,15 +1279,16 @@ class GitLabStore:
         if pipeline_id is None:
             raise ValueError("GitLab job pipeline is missing a positive integer ID.")
         job_name = job.get("name")
+        raw_when = job.get("when")
         needs_pipeline = require_manual and not isinstance(pipeline.get("user"), Mapping)
-        needs_when = require_manual and job.get("when") is None
+        needs_when = require_manual and (not isinstance(raw_when, str) or not raw_when)
         needs_retried = check_first_attempt and (
             not isinstance(job.get("retried"), bool)
             or any(
                 isinstance(entry, Mapping)
                 and entry.get("name") == job_name
                 and not isinstance(entry.get("retried"), bool)
-                for entry in pipeline_jobs
+                for entry in pipeline_jobs_list
             )
         )
         pipeline_detail = self.fetch_pipeline(pipeline_id) if needs_pipeline else None
@@ -1210,7 +1299,7 @@ class GitLabStore:
         )
         return enrich_job_with_metadata(
             job,
-            pipeline_jobs,
+            pipeline_jobs_list,
             pipeline_detail=pipeline_detail,
             graphql_data=graphql_data,
         )
@@ -1250,6 +1339,14 @@ class GitLabStore:
             job, pipeline_jobs = self.enrich_job(
                 job, pipeline_jobs, require_manual=require_manual, check_first_attempt=True
             )
+            cached_pipeline = self._pipelines.get(pipeline_id)
+            if (
+                "status" not in pipeline
+                and isinstance(cached_pipeline, Mapping)
+                and "status" in cached_pipeline
+                and cached_pipeline.get("status") != "success"
+            ):
+                return False
             validate_gitlab_job(
                 job,
                 pipeline_jobs,
