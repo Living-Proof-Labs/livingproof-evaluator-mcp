@@ -19,7 +19,7 @@ jobs:
     if: >-
       !cancelled() && needs.verify.result == 'success' &&
       github.event_name == 'push' && github.ref == 'refs/heads/main'
-    uses: Living-Proof-Labs/livingproof/.github/workflows/system-test.yml@3d2d028d9c0c33eba488dcec636a975c88d7c4e2 # v17.9.34
+    uses: Living-Proof-Labs/livingproof/.github/workflows/system-test.yml@3f0c79773a04ed235a42c9d6c4a6885099ace003 # v17.9.37
     permissions:
       contents: read
       actions: read
