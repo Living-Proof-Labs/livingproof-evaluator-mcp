@@ -14,10 +14,28 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 import pytest
-from livingproof_reporter.assemble import assemble
-from livingproof_results import copy_golden, golden_run, rebuild_index, verify_run
+from livingproof_results import (
+    check_conformance,
+    copy_golden,
+    golden_run,
+    rebuild_index,
+    verify_run,
+)
 
 from livingproof_evaluator_mcp import versioned_reports as vr
+
+
+def assemble(results: Path, output: Path) -> None:
+    """Assemble a viewer in the test environment, where the optional reporter is absent."""
+    check_conformance(results)
+    shutil.copytree(results / "runs", output / "runs")
+    shutil.copyfile(results / "index.json", output / "index.json")
+    (output / "index.html").write_text(
+        '<!doctype html><html><head><meta charset="utf-8"><title>Viewer</title></head>'
+        "<body>Viewer</body></html>",
+        encoding="utf-8",
+    )
+
 
 REPO = "Example/robot-reports"
 PREVIOUS = "https://docs.example.com/project/"
@@ -281,3 +299,8 @@ def test_rolling_evidence_is_compressed_when_its_run_is_not_yet_versioned(gh):
     assert (
         gzip.decompress((site / "docs/reports" / (relative + ".report-gz")).read_bytes()) == LARGE
     )
+
+
+@pytest.fixture(autouse=True)
+def use_test_assembler(monkeypatch):
+    monkeypatch.setitem(vr.publish.__kwdefaults__, "assemble", assemble)

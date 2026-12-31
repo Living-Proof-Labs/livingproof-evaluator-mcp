@@ -674,6 +674,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     try:
+        enabled = os.environ.get("QUALIFICATION_VERSIONED_REPORTS", "enabled").strip().lower()
+        if enabled == "disabled":
+            print("versioned_reports: skipped for this build; versioned reports are disabled.")
+            return 0
+        if enabled != "enabled":
+            raise VersionedReportsError(
+                "QUALIFICATION_VERSIONED_REPORTS must be enabled or disabled."
+            )
         if args.initial_versions < 1:
             raise VersionedReportsError("--initial-versions must be at least 1.")
         mode = os.environ.get("QUALIFICATION_HISTORY", "auto").strip().lower() or "auto"
