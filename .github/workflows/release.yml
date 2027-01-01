@@ -19,7 +19,7 @@ jobs:
     if: >-
       !cancelled() && needs.verify.result == 'success' &&
       github.event_name == 'push' && github.ref == 'refs/heads/main'
-    uses: Living-Proof-Labs/livingproof/.github/workflows/system-test.yml@e9e3b4a754bb7113b3021d1ae5504adade3ff37c # v17.9.38
+    uses: Living-Proof-Labs/livingproof/.github/workflows/system-test.yml@9d497fffe6d0947873bfd20b4cfe8200e7b862d4 # v17.9.39
     permissions:
       contents: read
       actions: read
@@ -188,7 +188,7 @@ jobs:
           merge-multiple: true
           path: ${{ runner.temp }}/mcp-system-test
       - id: build
-        uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/build-manual@e598840887dbfa37acac9847efea57172f0b4c72 # v2.14.3
+        uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/build-manual@06340f28edfc6f942a9fc1c914748e2560208f28 # v2.14.7
         env:
           MCP_PREVIEW_REPORT: ${{ steps.system-test-report.outcome == 'success' && format('{0}/mcp-system-test', runner.temp) || '' }}
         with:
@@ -299,7 +299,7 @@ jobs:
         if: >-
           needs.human-review-preview.result == 'success' &&
           needs.human-review-preview.outputs.installed-report-id != ''
-        uses: Living-Proof-Labs/report-action@db4e37476ccc4b8ddfa0f73531909c0ff878831f # v1.13.3
+        uses: Living-Proof-Labs/report-action@cbcce6008aefadd93dd467b5d13ced9c967aaf75 # v1.14.0
         with:
           viewer-dir: ${{ runner.temp }}/mcp-release-viewer
           report-version: ${{ needs.release.outputs.version }}
@@ -313,7 +313,7 @@ jobs:
         if: >-
           needs.human-review-preview.result != 'success' ||
           needs.human-review-preview.outputs.installed-report-id == ''
-        uses: Living-Proof-Labs/report-action@db4e37476ccc4b8ddfa0f73531909c0ff878831f # v1.13.3
+        uses: Living-Proof-Labs/report-action@cbcce6008aefadd93dd467b5d13ced9c967aaf75 # v1.14.0
         with:
           preserve-previous: 'true'
           previous-site: https://docs.livingprooflabs.com/livingproof-evaluator-mcp/
@@ -323,7 +323,7 @@ jobs:
           reporter-version: '5.23.0'
           results-version: '4.11.3'
       - name: Assemble the release manual with open PR previews
-        uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/publish-pr-previews@e598840887dbfa37acac9847efea57172f0b4c72 # v2.14.3
+        uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/publish-pr-previews@06340f28edfc6f942a9fc1c914748e2560208f28 # v2.14.7
         with:
           main-dir: ${{ runner.temp }}/release-manual
           preview-workflow: manual.yml
@@ -365,6 +365,6 @@ jobs:
       - name: Deploy manual
         if: steps.freshness.outputs.current == 'true'
         id: deployment
-        uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/deploy-pages@e598840887dbfa37acac9847efea57172f0b4c72 # v2.14.3
+        uses: Living-Proof-Labs/living-proof-labs.github.io/.github/actions/deploy-pages@06340f28edfc6f942a9fc1c914748e2560208f28 # v2.14.7
         with:
           artifact_name: github-pages-with-g1-${{ github.run_attempt }}
