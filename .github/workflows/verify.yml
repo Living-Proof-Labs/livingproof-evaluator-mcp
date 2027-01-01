@@ -146,7 +146,7 @@ jobs:
           if-no-files-found: error
   release-candidate:
     if: github.event_name == 'pull_request' && github.base_ref == 'main'
-    uses: Living-Proof-Labs/release-action/.github/workflows/semantic-release-candidate.yml@2855bcd6c1f9cf2ff675f5111dfc988beb004a50 # v1.5.35
+    uses: Living-Proof-Labs/release-action/.github/workflows/semantic-release-candidate.yml@0d472e2ce9e2a7b56fa1d0c19a8e0526a12663a2 # v1.5.37
   package-candidate:
     needs: release-candidate
     if: >-
@@ -167,7 +167,7 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
       - name: Build candidate wheel, source archive and checksums
-        uses: Living-Proof-Labs/pypi-action/.github/actions/package-python@d3254ba995c77f2e0a1729170e87933ac422144e # v1.4.14
+        uses: Living-Proof-Labs/pypi-action/.github/actions/package-python@03ce7c8a170378e63349455348db39a8e965b07d # v1.4.15
         with:
           version: ${{ needs.release-candidate.outputs.pep440-version }}
           smoke-import: livingproof_evaluator_mcp.cli
@@ -187,7 +187,7 @@ jobs:
     if: >-
       !cancelled() && needs.package-candidate.result == 'success' &&
       github.event_name == 'pull_request'
-    uses: Living-Proof-Labs/livingproof/.github/workflows/system-test.yml@3f0c79773a04ed235a42c9d6c4a6885099ace003 # v17.9.37
+    uses: Living-Proof-Labs/livingproof/.github/workflows/system-test.yml@e9e3b4a754bb7113b3021d1ae5504adade3ff37c # v17.9.38
     permissions:
       contents: read
       actions: read
@@ -215,7 +215,7 @@ jobs:
     timeout-minutes: 5
     permissions: {}
     steps:
-      - uses: Living-Proof-Labs/release-action/.github/actions/verification-gate@2855bcd6c1f9cf2ff675f5111dfc988beb004a50 # v1.5.35
+      - uses: Living-Proof-Labs/release-action/.github/actions/verification-gate@0d472e2ce9e2a7b56fa1d0c19a8e0526a12663a2 # v1.5.37
         with:
           needs: ${{ toJSON(needs) }}
           required-jobs: verify, release-candidate, package-candidate
