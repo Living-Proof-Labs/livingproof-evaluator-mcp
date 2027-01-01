@@ -71,9 +71,7 @@ jobs:
           previous-site: https://docs.livingprooflabs.com/livingproof-evaluator-mcp/
           output: ${{ github.workspace }}/artifacts/manual/html/reports
           upload-artifact: 'false'
-          image: ghcr.io/living-proof-labs/livingproof:17.9.36@sha256:4f11954dba220fd7c687505776359d7bf507995265c1e865d1965ee2182c21a8
-          reporter-version: '5.23.0'
-          results-version: '4.11.3'
+          image: ghcr.io/living-proof-labs/livingproof:17.9.39@sha256:b121121f1bec7bff111e8ca6fe28f76e4da9f4f77b2090c8d7a12212b8200de3
       - name: Assemble the released manual and open PR previews
         id: assemble
         if: steps.release.outputs.has-release == 'true'
