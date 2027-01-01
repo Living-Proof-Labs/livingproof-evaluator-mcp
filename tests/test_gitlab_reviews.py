@@ -1452,3 +1452,144 @@ def test_gitlab_repeat_submission_is_idempotent_and_rejects_conflict(
         make_store(), hist_out, job_name="stage-results"
     )
     assert loaded["runs"] == [run_id]
+
+
+def test_gitlab_history_overlays_nested_staged_review_artifacts(
+    saved: Path,
+    gitlab_context: dict[str, str],
+    gitlab_job: dict,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A submit-review archive that stores revision 2 under review-artifacts/ is published."""
+    from livingproof_evaluator_mcp import review_report
+
+    monkeypatch.setattr(review_report, "_default_assembler", _fake_assembler)
+    monkeypatch.setattr(review_report, "_verify_installed_view", lambda _out: {"version": "0.0.0"})
+    run_id = verify_run(saved).id
+    digest = sha256((saved / "run.json").read_bytes()).hexdigest()
+
+    producer_root = tmp_path / "producer-artifact"
+    copy_golden(producer_root / "staged-results")
+    producer_job = {
+        "id": 7001,
+        "name": "stage-results",
+        "status": "success",
+        "tag": False,
+        "ref": "main",
+        "artifacts_file": {"filename": "artifacts.zip"},
+        "commit": {"id": SHA},
+        "pipeline": {
+            "id": 9201,
+            "project_id": PROJECT_ID,
+            "ref": "main",
+            "sha": SHA,
+            "source": "push",
+            "status": "success",
+        },
+        "user": {"id": 888, "username": "ci-bot", "bot": True},
+    }
+    intake_job_rec = gitlab_job | {
+        "id": 7002,
+        "name": "submit-review",
+        "status": "success",
+        "artifacts_file": {"filename": "artifacts.zip"},
+        "pipeline": {
+            "id": 9202,
+            "project_id": PROJECT_ID,
+            "ref": "main",
+            "sha": SHA,
+            "source": "api",
+            "status": "success",
+            "user": {"id": ACTOR_ID, "username": ACTOR},
+        },
+    }
+    receipt = tmp_path / "receipt"
+    _write_gitlab_receipt(
+        receipt,
+        gitlab_context | {"CI_JOB_ID": "7002", "CI_PIPELINE_ID": "9202"},
+        intake_job_rec,
+        {
+            "run_id": run_id,
+            "run_sha256": digest,
+            "request_id": "nested-staged-1",
+            "verdict": "ADVISORY",
+            "rationale": "Record the approved advisory.",
+            "assisting_client": "Dot",
+        },
+    )
+
+    pipelines = [producer_job["pipeline"]]
+    jobs = {9201: [producer_job]}
+    zips = {f"/projects/{PROJECT_ID}/jobs/7001/artifacts": _zip_directory(producer_root)}
+
+    def fake_json(url: str, _hdr: dict[str, str]):
+        suffix = url.removeprefix(f"{SERVER_URL}/api/v4")
+        if suffix == f"/projects/{PROJECT_ID}":
+            return _project_record(), ""
+        if suffix == f"/projects/{PROJECT_ID}/protected_branches?per_page=100&page=1":
+            return PROTECTED_BRANCHES, ""
+        if (
+            suffix
+            == f"/projects/{PROJECT_ID}/pipelines?ref=main&status=success&per_page=100&page=1"
+        ):
+            return list(pipelines), ""
+        for pid, pjobs in jobs.items():
+            if suffix == (
+                f"/projects/{PROJECT_ID}/pipelines/{pid}/jobs?include_retried=true&per_page=100&page=1"
+            ):
+                return list(pjobs), ""
+            if suffix == f"/projects/{PROJECT_ID}/pipelines/{pid}":
+                return pjobs[0]["pipeline"], ""
+        raise AssertionError(f"Unexpected REST call: {suffix}")
+
+    def make_store():
+        return gitlab_ci.GitLabStore(
+            PROJECT_PATH,
+            server_url=SERVER_URL,
+            project_id=PROJECT_ID,
+            default_branch="main",
+            producer_job="stage-results",
+            intake_job="submit-review",
+            auth_headers={"JOB-TOKEN": "job-tok"},
+            json_fetcher=fake_json,
+            bytes_fetcher=lambda url, _hdr: zips[url.removeprefix(f"{SERVER_URL}/api/v4")],
+        )
+
+    prepared = tmp_path / "prepared"
+    snap = review_publication.prepare(
+        make_store(),
+        receipt,
+        prepared,
+        original_workflow="stage-results",
+        receiver_workflow="submit-review",
+        gitlab_server_url=SERVER_URL,
+    )
+    assert snap == f"{run_id}-r2"
+    staged = tmp_path / "job-archive" / "review-artifacts"
+    review_publication.stage_gitlab_review_artifacts(
+        prepared, snap, staged, site_prefix="livingproof-review-site-"
+    )
+    assert (staged / f"livingproof-review-site-{run_id}-r2").is_dir()
+
+    pipelines.append(intake_job_rec["pipeline"])
+    jobs[9202] = [intake_job_rec]
+    zips[f"/projects/{PROJECT_ID}/jobs/7002/artifacts"] = _zip_directory(tmp_path / "job-archive")
+
+    baseline = tmp_path / "baseline"
+    copy_golden(baseline)
+    rebuild_index(baseline)
+    overlay = review_history._overlay_gitlab_revisions(
+        baseline,
+        tmp_path / "overlaid",
+        store=make_store(),
+        intake_job="submit-review",
+    )
+    assert overlay.overlaid_runs == [run_id]
+    shown = verify_run(tmp_path / "overlaid" / "runs" / run_id)
+    assert shown.manifest["revision"] == 2
+    assert any(
+        entry["id"] == "human-review-" + entry["id"].removeprefix("human-review-")
+        and entry["id"].startswith("human-review-")
+        for entry in shown.manifest["evaluators"]
+    )
