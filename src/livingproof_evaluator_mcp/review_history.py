@@ -249,6 +249,25 @@ def _stage_saved_review_offer(source_dir: Path, target: Path, run_url: str) -> b
     return True
 
 
+def _read_index_descriptor(results_dir: Path) -> tuple[int | None, dict[str, str] | None, bool]:
+    """Return ``(limit, source, more_available)`` from ``index.json`` when present."""
+    index_file = results_dir / "index.json"
+    if not index_file.is_file():
+        return None, None, False
+    data = json.loads(index_file.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        return None, None, False
+    raw_limit = data.get("limit")
+    parsed_limit = (
+        raw_limit
+        if isinstance(raw_limit, int) and not isinstance(raw_limit, bool) and raw_limit >= 1
+        else None
+    )
+    raw_source = data.get("source")
+    parsed_source = raw_source if isinstance(raw_source, dict) else None
+    return parsed_limit, parsed_source, data.get("more_available") is True
+
+
 def _assemble_review_site(
     overlaid_dir: Path,
     overlay: Any,
@@ -264,6 +283,7 @@ def _assemble_review_site(
     render = assembler or _default_assembler
     root = public_report_root.rstrip("/")
     overlaid = set(overlay.overlaid_runs)
+    in_limit, in_source, in_more = _read_index_descriptor(overlaid_dir)
     with TemporaryDirectory() as directory:
         staged = Path(directory) / "staged"
         (staged / "runs").mkdir(parents=True)
@@ -284,7 +304,10 @@ def _assemble_review_site(
                         gitlab_server_url=gitlab_server_url,
                         intake_job=intake_job,
                     )
-        rebuild_index(staged)
+        effective_more = (
+            True if (in_more and in_limit is not None and len(overlay.runs) >= in_limit) else None
+        )
+        rebuild_index(staged, limit=in_limit, source=in_source, more_available=effective_more)
         render(staged, output)
     if verify_view:
         _verify_installed_view(output)
@@ -387,6 +410,7 @@ def _overlay_gitlab_revisions(
                     continue
             shutil.copytree(results_dir / "runs" / run_id, target)
 
+    in_limit, in_source, in_more = _read_index_descriptor(results_dir)
     source = None
     default_branch = getattr(store, "default_branch", None)
     repo_name = getattr(store, "repo", None)
@@ -396,7 +420,15 @@ def _overlay_gitlab_revisions(
             "location": repo_name,
             "ref": default_branch(),
         }
-    rebuild_index(output_dir, source=source)
+    effective_more = (
+        True if (in_more and in_limit is not None and len(baseline_ids) >= in_limit) else None
+    )
+    rebuild_index(
+        output_dir,
+        limit=in_limit,
+        source=source or in_source,
+        more_available=effective_more,
+    )
     return _OverlayResult(
         runs=list(baseline_ids),
         overlaid_runs=overlaid,
@@ -708,6 +740,13 @@ def _select_gitlab_history_results(
                     "ref": branch_fn(),
                 }
 
+    hist_source: dict[str, str] | None = None
+    hist_more = False
+    if loaded:
+        _, hist_source, hist_more = _read_index_descriptor(history_dir)
+        if source is None:
+            source = hist_source
+
     if current_results is not None:
         current_ids = list(run_ids(current_results))
         if not current_ids:
@@ -724,10 +763,20 @@ def _select_gitlab_history_results(
         for run_id in current_ids:
             shutil.copytree(current_results / "runs" / run_id, merged / "runs" / run_id)
         all_ids = sorted(run_ids(merged))
-        if len(all_ids) > limit:
+        dropped = len(all_ids) > limit
+        if dropped:
             for old_id in all_ids[:-limit]:
                 shutil.rmtree(merged / "runs" / old_id)
-        rebuild_index(merged, limit=limit, source=source if loaded else None)
+        kept_count = min(len(all_ids), limit)
+        effective_more = (
+            True if (dropped or (loaded and hist_more and kept_count >= limit)) else None
+        )
+        rebuild_index(
+            merged,
+            limit=limit,
+            source=source if loaded else None,
+            more_available=effective_more,
+        )
         return merged, DEFAULT_BRANCH_HISTORY if loaded else CURRENT_RESULTS
 
     if loaded:
@@ -735,7 +784,7 @@ def _select_gitlab_history_results(
         if len(all_ids) > limit:
             for old_id in all_ids[:-limit]:
                 shutil.rmtree(history_dir / "runs" / old_id)
-            rebuild_index(history_dir, limit=limit, source=source)
+            rebuild_index(history_dir, limit=limit, source=source, more_available=True)
         return history_dir, DEFAULT_BRANCH_HISTORY
 
     if fallback_results is not None:

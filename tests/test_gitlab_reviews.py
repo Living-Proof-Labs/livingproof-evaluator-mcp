@@ -1593,3 +1593,193 @@ def test_gitlab_history_overlays_nested_staged_review_artifacts(
         and entry["id"].startswith("human-review-")
         for entry in shown.manifest["evaluators"]
     )
+
+
+def _make_clone_run_store(base: Path, name: str, run_id: str) -> Path:
+    store = base / name
+    src = golden_run(copy_golden(base / f"{name}-src"))
+    manifest = json.loads((src / "run.json").read_text(encoding="utf-8"))
+    manifest["id"] = run_id
+    target = store / "runs" / run_id
+    shutil.copytree(src, target)
+    (target / "run.json").write_text(json.dumps(manifest), encoding="utf-8")
+    verify_run(target)
+    rebuild_index(store)
+    return store
+
+
+def test_gitlab_history_and_review_assembly_preserve_more_available(tmp_path: Path) -> None:
+    id1 = "0193a8f0-0000-7000-8000-000000000001"
+    id2 = "0193a8f0-0000-7000-8000-000000000002"
+    id3 = "0193a8f0-0000-7000-8000-000000000003"
+    store1 = _make_clone_run_store(tmp_path, "r1", id1)
+    store2 = _make_clone_run_store(tmp_path, "r2", id2)
+    store3 = _make_clone_run_store(tmp_path, "r3", id3)
+
+    job1 = {
+        "id": 8001,
+        "name": "stage-results",
+        "status": "success",
+        "tag": False,
+        "ref": "main",
+        "artifacts_file": {"filename": "artifacts.zip"},
+        "commit": {"id": SHA},
+        "pipeline": {
+            "id": 9301,
+            "project_id": PROJECT_ID,
+            "ref": "main",
+            "sha": SHA,
+            "source": "push",
+            "status": "success",
+        },
+        "user": {"id": 888, "username": "ci-bot", "bot": True},
+    }
+    job2 = job1 | {"id": 8002, "pipeline": job1["pipeline"] | {"id": 9302}}
+    zips = {
+        f"/projects/{PROJECT_ID}/jobs/8001/artifacts": _zip_directory(store1),
+        f"/projects/{PROJECT_ID}/jobs/8002/artifacts": _zip_directory(store2),
+    }
+
+    def fake_json(url: str, _hdr: dict[str, str]):
+        path = url.removeprefix(f"{SERVER_URL}/api/v4").split("?", 1)[0]
+        if path == f"/projects/{PROJECT_ID}":
+            return {
+                "id": PROJECT_ID,
+                "path_with_namespace": PROJECT_PATH,
+                "default_branch": "main",
+            }, ""
+        if path == f"/projects/{PROJECT_ID}/pipelines":
+            return [job2["pipeline"], job1["pipeline"]], ""
+        if path == f"/projects/{PROJECT_ID}/pipelines/9301":
+            return job1["pipeline"], ""
+        if path == f"/projects/{PROJECT_ID}/pipelines/9302":
+            return job2["pipeline"], ""
+        if path == f"/projects/{PROJECT_ID}/pipelines/9301/jobs":
+            return [job1], ""
+        if path == f"/projects/{PROJECT_ID}/pipelines/9302/jobs":
+            return [job2], ""
+        if path == f"/projects/{PROJECT_ID}/protected_branches":
+            return PROTECTED_BRANCHES, ""
+        raise AssertionError(url)
+
+    def make_store() -> gitlab_ci.GitLabStore:
+        return gitlab_ci.GitLabStore(
+            PROJECT_PATH,
+            server_url=SERVER_URL,
+            project_id=PROJECT_ID,
+            default_branch="main",
+            producer_job="stage-results",
+            intake_job="submit-review",
+            auth_headers={"JOB-TOKEN": "job-tok"},
+            json_fetcher=fake_json,
+            bytes_fetcher=lambda url, _hdr: zips[url.removeprefix(f"{SERVER_URL}/api/v4")],
+        )
+
+    # 1. load_gitlab_default_branch_history writes more_available=True when trimming past limit.
+    hist_out = tmp_path / "gl-hist-cap"
+    loaded = gitlab_ci.load_gitlab_default_branch_history(
+        make_store(), hist_out, job_name="stage-results", limit=1
+    )
+    assert loaded["runs"] == [id2]
+    assert loaded["more_available"] is True
+    assert sorted(p.name for p in (hist_out / "runs").iterdir()) == [id2]
+    hist_index = json.loads((hist_out / "index.json").read_text(encoding="utf-8"))
+    assert (hist_index["limit"], hist_index["count"], hist_index["more_available"]) == (1, 1, True)
+    assert hist_index["source"] == loaded["source"]
+
+    # 2. _select_gitlab_history_results preserves more_available on collision and eviction.
+    gl_source = loaded["source"]
+
+    def capped_loader(_repo: str, out: Path, **_kw) -> None:
+        (out / "runs").mkdir(parents=True)
+        shutil.copytree(store1 / "runs" / id1, out / "runs" / id1)
+        shutil.copytree(store2 / "runs" / id2, out / "runs" / id2)
+        rebuild_index(out, limit=2, source=gl_source, more_available=True)
+
+    collide_sel, collide_src = review_history.select_history_results(
+        PROJECT_PATH,
+        tmp_path / "work-gl-collide",
+        current_results=store2,
+        limit=2,
+        loader=capped_loader,
+        provider="gitlab",
+    )
+    assert collide_src == review_history.DEFAULT_BRANCH_HISTORY
+    c_index = json.loads((collide_sel / "index.json").read_text(encoding="utf-8"))
+    assert (c_index["limit"], c_index["more_available"], c_index["source"]) == (
+        2,
+        True,
+        gl_source,
+    )
+
+    evict_sel, _ = review_history.select_history_results(
+        PROJECT_PATH,
+        tmp_path / "work-gl-evict",
+        current_results=store3,
+        limit=2,
+        loader=capped_loader,
+        provider="gitlab",
+    )
+    e_index = json.loads((evict_sel / "index.json").read_text(encoding="utf-8"))
+    assert [entry["id"] for entry in e_index["runs"]] == [id2, id3]
+    assert (e_index["limit"], e_index["more_available"], e_index["source"]) == (
+        2,
+        True,
+        gl_source,
+    )
+
+    # 3. _overlay_gitlab_revisions and _assemble_review_site preserve limit/source/more_available.
+    def no_jobs_json(url: str, _hdr: dict[str, str]):
+        path = url.removeprefix(f"{SERVER_URL}/api/v4").split("?", 1)[0]
+        if path == f"/projects/{PROJECT_ID}":
+            return {
+                "id": PROJECT_ID,
+                "path_with_namespace": PROJECT_PATH,
+                "default_branch": "main",
+            }, ""
+        if path == f"/projects/{PROJECT_ID}/pipelines":
+            return [], ""
+        if path == f"/projects/{PROJECT_ID}/protected_branches":
+            return PROTECTED_BRANCHES, ""
+        raise AssertionError(url)
+
+    empty_store = gitlab_ci.GitLabStore(
+        PROJECT_PATH,
+        server_url=SERVER_URL,
+        project_id=PROJECT_ID,
+        default_branch="main",
+        producer_job="stage-results",
+        intake_job="submit-review",
+        auth_headers={"JOB-TOKEN": "job-tok"},
+        json_fetcher=no_jobs_json,
+        bytes_fetcher=lambda url, _hdr: (_ for _ in ()).throw(AssertionError(url)),
+    )
+    overlaid = tmp_path / "gl-overlaid"
+    overlay = review_history._overlay_gitlab_revisions(
+        collide_sel, overlaid, store=empty_store, intake_job="submit-review"
+    )
+    ov_index = json.loads((overlaid / "index.json").read_text(encoding="utf-8"))
+    assert (ov_index["limit"], ov_index["more_available"], ov_index["source"]) == (
+        2,
+        True,
+        gl_source,
+    )
+
+    site_out = tmp_path / "gl-site"
+    review_history._assemble_review_site(
+        overlaid,
+        overlay,
+        site_out,
+        public_report_root="https://example.gitlab.io/reports",
+        submission_workflow=PIPELINE_URL,
+        assembler=_fake_assembler,
+        verify_view=False,
+        gitlab_server_url=SERVER_URL,
+        intake_job="submit-review",
+    )
+    site_index = json.loads((site_out / "index.json").read_text(encoding="utf-8"))
+    assert (site_index["limit"], site_index["more_available"], site_index["source"]) == (
+        2,
+        True,
+        gl_source,
+    )

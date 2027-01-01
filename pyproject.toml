@@ -9,7 +9,7 @@ description = "Human-approved reviews of saved Living Proof runs."
 readme = "README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"
-dependencies = ["click>=8.1", "livingproof-results>=4.8.0,<5"]
+dependencies = ["click>=8.1", "livingproof-results>=4.11.0,<5"]
 
 [project.optional-dependencies]
 publisher = ["livingproof-verifier>=20.14.0,<21", "livingproof-reporter>=5.0.0,<6", "livingproof-results-github-actions>=4.8.4"]
