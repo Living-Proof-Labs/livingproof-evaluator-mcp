@@ -11,12 +11,13 @@ from pathlib import Path
 
 if __package__:
     from .gitlab_ci import (
-        GITLAB_ALLOWED_PIPELINE_SOURCES,
         GITLAB_DEFAULT_INTAKE_JOB,
+        GITLAB_INTAKE_PIPELINE_SOURCES,
         PROVIDER_GITLAB,
         GitLabStore,
         detect_provider,
-        gitlab_auth_headers,
+        enrich_job_with_metadata,
+        gitlab_job_token_headers,
         valid_gitlab_username,
         validate_gitlab_job,
         validate_gitlab_project_path,
@@ -25,12 +26,13 @@ if __package__:
     from .review_bundle import decode_bundle
 else:
     from gitlab_ci import (
-        GITLAB_ALLOWED_PIPELINE_SOURCES,
         GITLAB_DEFAULT_INTAKE_JOB,
+        GITLAB_INTAKE_PIPELINE_SOURCES,
         PROVIDER_GITLAB,
         GitLabStore,
         detect_provider,
-        gitlab_auth_headers,
+        enrich_job_with_metadata,
+        gitlab_job_token_headers,
         valid_gitlab_username,
         validate_gitlab_job,
         validate_gitlab_project_path,
@@ -201,9 +203,10 @@ def receive_gitlab(
     *,
     job=None,
     pipeline_jobs=None,
+    protected_branches=None,
     intake_job=GITLAB_DEFAULT_INTAKE_JOB,
 ):
-    """Accept a manual default-branch GitLab CI review job verified via the GitLab API."""
+    """Accept an API-dispatched protected default-branch GitLab CI review job."""
     if context.get("GITLAB_CI") != "true":
         raise ValueError("Run GitLab review intake inside a GitLab CI job (GITLAB_CI=true).")
     project_path = validate_gitlab_project_path(context.get("CI_PROJECT_PATH", ""))
@@ -218,8 +221,8 @@ def receive_gitlab(
     actor = context.get("GITLAB_USER_LOGIN", "")
     actor_id = context.get("GITLAB_USER_ID", "")
     if (
-        context.get("CI_JOB_MANUAL") != "true"
-        or pipeline_source not in GITLAB_ALLOWED_PIPELINE_SOURCES
+        context.get("CI_COMMIT_REF_PROTECTED") != "true"
+        or pipeline_source not in GITLAB_INTAKE_PIPELINE_SOURCES
         or not default_branch
         or commit_branch != default_branch
         or bool(context.get("CI_COMMIT_TAG"))
@@ -231,7 +234,7 @@ def receive_gitlab(
         or not ID.fullmatch(job_id)
     ):
         raise ValueError(
-            f"Use the first manual attempt of {intake_job} on the default branch in GitLab CI."
+            f"Use an API-created {intake_job} job on the protected default branch in GitLab CI."
         )
     if not ID.fullmatch(actor_id) or not valid_gitlab_username(actor):
         raise ValueError("GitLab must identify the human account that started this review job.")
@@ -246,7 +249,8 @@ def receive_gitlab(
         project_id=project_id,
         default_branch=default_branch,
         job_name=intake_job,
-        require_manual=True,
+        require_manual=False,
+        allowed_sources=GITLAB_INTAKE_PIPELINE_SOURCES,
         allowed_statuses=frozenset({"running", "success"}),
         expected_job_id=job_id,
         expected_pipeline_id=pipeline_id,
@@ -254,6 +258,11 @@ def receive_gitlab(
         expected_sha=context["CI_COMMIT_SHA"],
         expected_actor=actor,
         expected_actor_id=actor_id,
+        check_first_attempt=False,
+        require_pipeline_user=True,
+        reject_bot=True,
+        require_protected=True,
+        protected_branches=protected_branches,
     )
 
     return _accept_validated_event(
@@ -291,7 +300,7 @@ def main():
                     "Set REVIEW_RECEIPT_DIR to the directory where the receipt should be written."
                 )
             intake_job = os.environ.get("REVIEW_INTAKE_JOB") or GITLAB_DEFAULT_INTAKE_JOB
-            auth_headers = gitlab_auth_headers(os.environ)
+            auth_headers = gitlab_job_token_headers(os.environ)
             store = GitLabStore(
                 os.environ["CI_PROJECT_PATH"],
                 server_url=os.environ["CI_SERVER_URL"],
@@ -302,26 +311,22 @@ def main():
                 auth_headers=auth_headers,
             )
             store.project_info()
-            if any(name.casefold() == "job-token" for name in auth_headers):
-                job = store.fetch_current_job(os.environ["CI_JOB_ID"])
-            else:
-                job = store.fetch_job(os.environ["CI_JOB_ID"])
+            job = store.fetch_current_job(os.environ["CI_JOB_ID"])
             pipeline_ref = job.get("pipeline")
             if (
                 not isinstance(pipeline_ref, dict)
                 or str(pipeline_ref.get("id")) != os.environ["CI_PIPELINE_ID"]
             ):
                 raise ValueError("GitLab job pipeline ID does not match the running pipeline.")
-            pipeline_jobs = store.fetch_pipeline_jobs(os.environ["CI_PIPELINE_ID"])
-            job, pipeline_jobs = store.enrich_job(
-                job, pipeline_jobs, require_manual=True, check_first_attempt=True
-            )
+            pipeline_detail = store.fetch_pipeline(os.environ["CI_PIPELINE_ID"])
+            job, _ = enrich_job_with_metadata(job, [], pipeline_detail=pipeline_detail)
+            protected_branches = store.fetch_protected_branches()
             accepted = receive_gitlab(
                 os.environ,
                 event,
                 Path(receipt_dir),
                 job=job,
-                pipeline_jobs=pipeline_jobs,
+                protected_branches=protected_branches,
                 intake_job=intake_job,
             )
         else:

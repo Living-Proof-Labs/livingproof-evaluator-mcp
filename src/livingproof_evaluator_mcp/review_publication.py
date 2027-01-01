@@ -206,11 +206,22 @@ def _collect_gitlab_snapshots(
         folder = output / "downloads" / str(artifact_id)
         store.fetch(artifact, folder)
         candidates_in_job = []
-        root_run = folder / "runs" / run_id
-        root_present = job_name == original_job and (root_run / "run.json").is_file()
+        r1_locations = (
+            folder / "runs" / run_id,
+            folder / "staged-results" / "runs" / run_id,
+            folder / "results" / "runs" / run_id,
+        )
+        root_matches = (
+            [loc for loc in r1_locations if (loc / "run.json").is_file()]
+            if job_name == original_job
+            else []
+        )
+        if len(root_matches) > 1:
+            raise ValueError("Duplicate revision 1 snapshot in GitLab job archive.")
+        root_present = bool(root_matches)
         named_r1_present = False
         if root_present:
-            candidates_in_job.append((1, root_run, None))
+            candidates_in_job.append((1, root_matches[0], None))
         for child in sorted(folder.iterdir()):
             if not child.is_dir():
                 continue
@@ -360,6 +371,25 @@ def prepare(
     return f"{run_id}-r{index}"
 
 
+def stage_gitlab_review_artifacts(
+    output: Path,
+    snapshot_name: str,
+    destination: Path,
+    *,
+    results_prefix: str = RESULTS,
+    site_prefix: str = SITE,
+) -> tuple[Path, Path]:
+    """Copy prepared GitLab review results and site into named artifact subdirectories."""
+    destination.mkdir(parents=True, exist_ok=True)
+    results_dest = destination / f"{results_prefix}{snapshot_name}"
+    site_dest = destination / f"{site_prefix}{snapshot_name}"
+    if results_dest.exists() or site_dest.exists():
+        raise ValueError("Staged GitLab review artifact directory already exists.")
+    shutil.copytree(output / "results", results_dest)
+    shutil.copytree(output / "site", site_dest)
+    return results_dest, site_dest
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", required=True)
@@ -376,6 +406,7 @@ def main():
     parser.add_argument("--default-branch", default="")
     parser.add_argument("--intake-job", default=GITLAB_DEFAULT_INTAKE_JOB)
     parser.add_argument("--producer-job", default=GITLAB_DEFAULT_PRODUCER_JOB)
+    parser.add_argument("--stage-artifacts-dir", type=Path, default=None)
     args = parser.parse_args()
     provider = require_provider(args.provider)
     if provider == PROVIDER_GITLAB:
@@ -414,6 +445,10 @@ def main():
         if provider == PROVIDER_GITLAB
         else os.environ.get("GITHUB_OUTPUT")
     )
+    if name and provider == PROVIDER_GITLAB and args.stage_artifacts_dir is not None:
+        stage_gitlab_review_artifacts(
+            args.output, name, args.stage_artifacts_dir, site_prefix=args.site_prefix
+        )
     if name and output_file:
         with Path(output_file).open("a", encoding="utf-8") as handle:
             handle.write(f"snapshot={name}\n")

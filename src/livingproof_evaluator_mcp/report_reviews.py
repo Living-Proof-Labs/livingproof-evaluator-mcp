@@ -37,6 +37,7 @@ from .submit_review import FORMAT as SUBMISSION_FORMAT
 OFFER = "ai-agent"
 RESULT_FORMAT = "livingproof-evaluator-result/2.0.0"
 GUIDE = "review-instructions-v3.md"
+GITLAB_GUIDE = "review-instructions-gitlab-v1.md"
 
 
 # Closed compatibility mapping for names already stored in historical receipts.
@@ -49,14 +50,16 @@ def _display_client(name: str) -> str:
 
 
 def _review_guide(workflow_url, *, gitlab_server_url=None):
+    guide_file = GUIDE
     if workflow_url is None:
         destination = "This report does not specify a submission workflow. Prepare a draft only."
     else:
         target = parse_submission_url(workflow_url, gitlab_server_url=gitlab_server_url)
         if target["provider"] == PROVIDER_GITLAB:
+            guide_file = GITLAB_GUIDE
             destination = (
                 f"Submit to [the report owner's GitLab review pipeline]({workflow_url}) "
-                "on the default branch."
+                "on the protected default branch."
             )
         else:
             destination = (
@@ -64,7 +67,7 @@ def _review_guide(workflow_url, *, gitlab_server_url=None):
             )
     return (
         files("livingproof_evaluator_mcp")
-        .joinpath(GUIDE)
+        .joinpath(guide_file)
         .read_text(encoding="utf-8")
         .replace("@@DESTINATION@@", destination)
         .encode()

@@ -35,6 +35,99 @@ def receive_review() -> None:
     main()
 
 
+@evaluator_mcp.command("publish-review")
+@click.option("--repo", required=True)
+@click.option("--receipt", required=True)
+@click.option("--output", required=True)
+@click.option("--public-root", default="")
+@click.option("--original-workflow", default="")
+@click.option("--site-prefix", default="livingproof-review-site-")
+@click.option("--report-layout", type=click.Choice(["per-run", "shared"]), default="per-run")
+@click.option("--provider", type=click.Choice(["github", "gitlab"]), default="github")
+@click.option("--gitlab-server-url", default="https://gitlab.com")
+@click.option("--api-v4-url", default="")
+@click.option("--project-id", default="")
+@click.option("--default-branch", default="")
+@click.option("--intake-job", default="submit-review")
+@click.option("--producer-job", default="verify-and-report")
+@click.option("--stage-artifacts-dir", default="")
+def publish_review(
+    repo,
+    receipt,
+    output,
+    public_root,
+    original_workflow,
+    site_prefix,
+    report_layout,
+    provider,
+    gitlab_server_url,
+    api_v4_url,
+    project_id,
+    default_branch,
+    intake_job,
+    producer_job,
+    stage_artifacts_dir,
+) -> None:
+    """Prepare the next review revision snapshot and optional GitLab artifact staging."""
+    import os
+
+    from .gitlab_ci import GitLabStore
+    from .review_publication import ORIGINAL, Store, prepare, stage_gitlab_review_artifacts
+
+    receipt_path = Path(receipt)
+    output_path = Path(output)
+    try:
+        if provider == "gitlab":
+            store = GitLabStore(
+                repo,
+                server_url=gitlab_server_url,
+                api_v4_url=api_v4_url or None,
+                project_id=project_id or None,
+                default_branch=default_branch or None,
+                intake_job=intake_job,
+                producer_job=producer_job,
+            )
+            name = prepare(
+                store,
+                receipt_path,
+                output_path,
+                public_root,
+                original_workflow=producer_job,
+                receiver_workflow=intake_job,
+                site_prefix=site_prefix,
+                report_layout=report_layout,
+                gitlab_server_url=gitlab_server_url,
+            )
+        else:
+            name = prepare(
+                Store(repo),
+                receipt_path,
+                output_path,
+                public_root,
+                original_workflow=original_workflow or ORIGINAL,
+                site_prefix=site_prefix,
+                report_layout=report_layout,
+            )
+        if name and provider == "gitlab" and stage_artifacts_dir.strip():
+            stage_gitlab_review_artifacts(
+                output_path, name, Path(stage_artifacts_dir), site_prefix=site_prefix
+            )
+    except (OSError, TypeError, ValueError, KeyError, RuntimeError) as exc:
+        raise click.ClickException(str(exc)) from exc
+    output_file = (
+        os.environ.get("REVIEW_OUTPUT") or os.environ.get("GITHUB_OUTPUT")
+        if provider == "gitlab"
+        else os.environ.get("GITHUB_OUTPUT")
+    )
+    if name and output_file:
+        with Path(output_file).open("a", encoding="utf-8") as handle:
+            handle.write(f"snapshot={name}\n")
+    if name:
+        click.echo(f"Prepared review snapshot {name} at {output}.")
+    else:
+        click.echo("No new review revision was created (replay or missing baseline).")
+
+
 @evaluator_mcp.command("compose-review-run")
 @click.option(
     "--run",
