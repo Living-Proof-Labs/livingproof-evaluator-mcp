@@ -173,7 +173,7 @@ dev = [
 requires-dist = [
     { name = "click", specifier = ">=8.1" },
     { name = "livingproof-reporter", marker = "extra == 'publisher'", specifier = ">=5.0.0,<6" },
-    { name = "livingproof-results", specifier = ">=4.8.0,<5" },
+    { name = "livingproof-results", specifier = ">=4.11.0,<5" },
     { name = "livingproof-results-github-actions", marker = "extra == 'publisher'", specifier = ">=4.8.4" },
     { name = "livingproof-verifier", marker = "extra == 'publisher'", specifier = ">=20.14.0,<21" },
 ]

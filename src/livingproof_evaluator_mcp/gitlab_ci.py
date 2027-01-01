@@ -1640,7 +1640,12 @@ def load_gitlab_default_branch_history(
         for old_id in all_ids[:-limit]:
             shutil.rmtree(runs_root / old_id)
     source = {"kind": GITLAB_HISTORY_SOURCE_KIND, "location": store.repo, "ref": branch}
-    rebuild_index(output, limit=limit, source=source)
+    rebuild_index(
+        output,
+        limit=limit,
+        source=source,
+        more_available=True if more_available else None,
+    )
     return {"runs": all_ids[-limit:], "more_available": more_available, "source": source}
 
 
