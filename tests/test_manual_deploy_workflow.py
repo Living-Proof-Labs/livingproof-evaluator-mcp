@@ -83,12 +83,17 @@ def test_versioned_reports_publish_and_preserve_previous() -> None:
     assert "needs.human-review-preview.outputs.installed-report-id == ''" in preserve_block
     assert "preserve-previous: 'true'" in preserve_block
 
+    image_pattern = (
+        r"image: ghcr\.io/living-proof-labs/livingproof:"
+        r"([0-9]+\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64})\b"
+    )
     for block in (publish_block, preserve_block):
         assert f"uses: {report_prefix}{pin}" in block
         assert "previous-site: https://docs.livingprooflabs.com/livingproof-evaluator-mcp/" in block
         assert "upload-artifact: 'false'" in block
-        assert "reporter-version: '5.23.0'" in block
-        assert "results-version: '4.11.3'" in block
+        assert re.search(image_pattern, block) is not None
+        assert "reporter-version:" not in block
+        assert "results-version:" not in block
 
     publish_idx = deploy_text.index("- name: Publish versioned release reports")
     preserve_idx = deploy_text.index("- name: Preserve published versioned reports")
@@ -111,8 +116,68 @@ def test_versioned_reports_publish_and_preserve_previous() -> None:
     )
     assert "output: ${{ github.workspace }}/artifacts/manual/html/reports" in preview_preserve
     assert "upload-artifact: 'false'" in preview_preserve
-    assert "reporter-version: '5.23.0'" in preview_preserve
-    assert "results-version: '4.11.3'" in preview_preserve
+    assert re.search(image_pattern, preview_preserve) is not None
+    assert "reporter-version:" not in preview_preserve
+    assert "results-version:" not in preview_preserve
     assert previews_text.index(
         "- name: Preserve published versioned reports"
     ) < previews_text.index("- name: Assemble the released manual and open PR previews")
+
+
+def test_renovate_tracks_versioned_report_images() -> None:
+    """Renovate must extract report-action image pins and keep them on stable full tags."""
+    import json
+
+    renovate = json.loads((ROOT / "renovate.json").read_text(encoding="utf-8"))
+    image_re = re.compile(
+        r"^[ \t]+image:[ \t]+(ghcr\.io/living-proof-labs/livingproof:"
+        r"([0-9]+\.[0-9]+\.[0-9]+)@(sha256:[0-9a-f]{64}))[ \t]*$",
+        re.MULTILINE,
+    )
+    rules = [
+        rule
+        for rule in renovate.get("packageRules", [])
+        if "custom.regex" in rule.get("matchManagers", [])
+        and "docker" in rule.get("matchDatasources", [])
+        and "ghcr.io/living-proof-labs/livingproof" in rule.get("matchPackageNames", [])
+    ]
+    assert len(rules) == 1
+    raw_allowed = rules[0]["allowedVersions"]
+    assert raw_allowed.startswith("/") and raw_allowed.endswith("/")
+    allowed = re.compile(raw_allowed[1:-1])
+    assert allowed.search("17.9.39") is not None
+    assert allowed.search("17.9.39-development") is None
+    assert allowed.search("latest") is None
+
+    targets = {
+        ".github/workflows/release.yml": 2,
+        ".github/workflows/manual-previews.yml": 1,
+    }
+    extracted_refs: set[str] = set()
+    for rel_path, expected_count in targets.items():
+        text = (ROOT / rel_path).read_text(encoding="utf-8")
+        assert "reporter-version:" not in text
+        assert "results-version:" not in text
+        expected = image_re.findall(text)
+        assert len(expected) == expected_count
+        matched = []
+        for manager in renovate.get("customManagers", []):
+            file_patterns = [
+                re.compile(p.strip("/")) for p in manager.get("managerFilePatterns", [])
+            ]
+            if not any(p.fullmatch(rel_path) for p in file_patterns):
+                continue
+            for pattern in manager.get("matchStrings", []):
+                py_pattern = pattern.replace("(?<", "(?P<")
+                for m in re.finditer(py_pattern, text):
+                    matched.append((manager, m.groupdict()))
+        assert len(matched) == expected_count
+        for (manager, groups), (full_ref, ver, digest) in zip(matched, expected, strict=True):
+            assert manager["depNameTemplate"] == "ghcr.io/living-proof-labs/livingproof"
+            assert manager["datasourceTemplate"] == "docker"
+            assert manager["versioningTemplate"] == "docker"
+            assert groups["currentValue"] == ver
+            assert groups["currentDigest"] == digest
+            assert allowed.search(ver) is not None
+            extracted_refs.add(full_ref)
+    assert len(extracted_refs) == 1, "All versioned-report image pins must match"
