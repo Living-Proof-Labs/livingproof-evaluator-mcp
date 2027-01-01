@@ -18,7 +18,7 @@ from livingproof_evaluator_mcp.review_publication import RECEIVER, SITE
 
 
 def test_contract_packages_support_participation_and_grade_revision():
-    assert Version(version("livingproof-results")) >= Version("4.8.0")
+    assert Version(version("livingproof-results")) >= Version("4.11.0")
     from livingproof_verifier.update_evaluator import grade_revision
 
     assert callable(grade_revision)

@@ -14,6 +14,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 from collections.abc import Callable, Sequence
@@ -249,12 +250,19 @@ def _stage_saved_review_offer(source_dir: Path, target: Path, run_url: str) -> b
     return True
 
 
-def _read_index_descriptor(results_dir: Path) -> tuple[int | None, dict[str, str] | None, bool]:
+def _read_index_descriptor(results_dir: Path) -> tuple[int | None, dict[str, Any] | None, bool]:
     """Return ``(limit, source, more_available)`` from ``index.json`` when present."""
     index_file = results_dir / "index.json"
-    if not index_file.is_file():
+    try:
+        st = index_file.lstat()
+    except FileNotFoundError:
         return None, None, False
-    data = json.loads(index_file.read_text(encoding="utf-8"))
+    if not stat.S_ISREG(st.st_mode):
+        raise ReviewHistoryError(f"Expected regular file for index descriptor: {index_file}")
+    try:
+        data = json.loads(index_file.read_text(encoding="utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ReviewHistoryError(f"Invalid JSON in index descriptor {index_file}: {exc}") from exc
     if not isinstance(data, dict):
         return None, None, False
     raw_limit = data.get("limit")
@@ -411,22 +419,30 @@ def _overlay_gitlab_revisions(
             shutil.copytree(results_dir / "runs" / run_id, target)
 
     in_limit, in_source, in_more = _read_index_descriptor(results_dir)
-    source = None
-    default_branch = getattr(store, "default_branch", None)
-    repo_name = getattr(store, "repo", None)
-    if callable(default_branch) and isinstance(repo_name, str) and repo_name:
-        source = {
-            "kind": GITLAB_HISTORY_SOURCE_KIND,
-            "location": repo_name,
-            "ref": default_branch(),
-        }
+    source = in_source
+    if source is None:
+        default_branch = getattr(store, "default_branch", None)
+        repo_name = getattr(store, "repo", None)
+        if callable(default_branch) and isinstance(repo_name, str) and repo_name:
+            try:
+                branch = default_branch()
+            except (OSError, TypeError, ValueError, RuntimeError) as exc:
+                raise ReviewHistoryError(
+                    f"Could not determine GitLab default branch: {exc}"
+                ) from exc
+            if isinstance(branch, str) and branch:
+                source = {
+                    "kind": GITLAB_HISTORY_SOURCE_KIND,
+                    "location": repo_name,
+                    "ref": branch,
+                }
     effective_more = (
         True if (in_more and in_limit is not None and len(baseline_ids) >= in_limit) else None
     )
     rebuild_index(
         output_dir,
         limit=in_limit,
-        source=source or in_source,
+        source=source,
         more_available=effective_more,
     )
     return _OverlayResult(
@@ -731,21 +747,28 @@ def _select_gitlab_history_results(
         raise ReviewHistoryError(str(exc)) from exc
     else:
         loaded = (history_dir / "runs").is_dir() and bool(list(run_ids(history_dir)))
-        if loaded and source is None:
-            branch_fn = getattr(store, "default_branch", None)
-            if callable(branch_fn):
-                source = {
-                    "kind": GITLAB_HISTORY_SOURCE_KIND,
-                    "location": repo,
-                    "ref": branch_fn(),
-                }
 
-    hist_source: dict[str, str] | None = None
+    hist_source: dict[str, Any] | None = None
     hist_more = False
     if loaded:
         _, hist_source, hist_more = _read_index_descriptor(history_dir)
         if source is None:
             source = hist_source
+        if source is None:
+            branch_fn = getattr(store, "default_branch", None)
+            if callable(branch_fn):
+                try:
+                    branch = branch_fn()
+                except RuntimeError as exc:
+                    raise HistoryDownloadError(str(exc)) from exc
+                except (OSError, TypeError, ValueError) as exc:
+                    raise ReviewHistoryError(str(exc)) from exc
+                if isinstance(branch, str) and branch:
+                    source = {
+                        "kind": GITLAB_HISTORY_SOURCE_KIND,
+                        "location": repo,
+                        "ref": branch,
+                    }
 
     if current_results is not None:
         current_ids = list(run_ids(current_results))

@@ -1783,3 +1783,144 @@ def test_gitlab_history_and_review_assembly_preserve_more_available(tmp_path: Pa
         True,
         gl_source,
     )
+
+    from livingproof_results import conformance_problems
+
+    for folder in (hist_out, collide_sel, evict_sel, overlaid, site_out):
+        assert conformance_problems(folder) == [], folder
+
+    # 4. load_gitlab_default_branch_history with len(seen) == limit records more_available=False.
+    hist_exact = tmp_path / "gl-hist-exact"
+    exact_loaded = gitlab_ci.load_gitlab_default_branch_history(
+        make_store(), hist_exact, job_name="stage-results", limit=2
+    )
+    assert exact_loaded["runs"] == [id1, id2]
+    assert exact_loaded["more_available"] is False
+    exact_index = json.loads((hist_exact / "index.json").read_text(encoding="utf-8"))
+    assert (exact_index["limit"], exact_index["count"], exact_index["more_available"]) == (
+        2,
+        2,
+        False,
+    )
+
+    # 5. _select_gitlab_history_results with current_results=None caps past limit and sets True.
+    def two_untrimmed_loader(_repo: str, out: Path, **_kw) -> None:
+        (out / "runs").mkdir(parents=True)
+        shutil.copytree(store1 / "runs" / id1, out / "runs" / id1)
+        shutil.copytree(store2 / "runs" / id2, out / "runs" / id2)
+        rebuild_index(out, limit=2, source=gl_source)
+
+    class _ExplodingStore:
+        repo = PROJECT_PATH
+
+        def default_branch(self) -> str:
+            raise AssertionError("default_branch() must not be called when in_source exists")
+
+    capped_only, _ = review_history.select_history_results(
+        PROJECT_PATH,
+        tmp_path / "work-gl-cap-only",
+        limit=1,
+        loader=two_untrimmed_loader,
+        provider="gitlab",
+        store=_ExplodingStore(),
+    )
+    cap_index = json.loads((capped_only / "index.json").read_text(encoding="utf-8"))
+    assert [entry["id"] for entry in cap_index["runs"]] == [id2]
+    assert (cap_index["limit"], cap_index["more_available"], cap_index["source"]) == (
+        1,
+        True,
+        gl_source,
+    )
+
+    # 6. _overlay_gitlab_revisions preserves distinct in_source without calling default_branch().
+    distinct_source = {"kind": "gitlab-ci-artifacts", "location": "other/repo", "ref": "release"}
+    distinct_in = tmp_path / "distinct-in"
+    (distinct_in / "runs").mkdir(parents=True)
+    shutil.copytree(store1 / "runs" / id1, distinct_in / "runs" / id1)
+    rebuild_index(distinct_in, limit=1, source=distinct_source, more_available=True)
+
+    def no_jobs_exploding_branch(url: str, _hdr: dict[str, str]):
+        path = url.removeprefix(f"{SERVER_URL}/api/v4").split("?", 1)[0]
+        if path == f"/projects/{PROJECT_ID}":
+            raise AssertionError("project_info/default_branch must not run when in_source exists")
+        if path.startswith(f"/projects/{PROJECT_ID}/pipelines"):
+            return [], ""
+        if path == f"/projects/{PROJECT_ID}/protected_branches":
+            return PROTECTED_BRANCHES, ""
+        raise AssertionError(url)
+
+    no_branch_store = gitlab_ci.GitLabStore(
+        PROJECT_PATH,
+        server_url=SERVER_URL,
+        project_id=PROJECT_ID,
+        producer_job="stage-results",
+        intake_job="submit-review",
+        auth_headers={"JOB-TOKEN": "job-tok"},
+        json_fetcher=no_jobs_exploding_branch,
+        bytes_fetcher=lambda url, _hdr: (_ for _ in ()).throw(AssertionError(url)),
+    )
+    distinct_out = tmp_path / "distinct-out"
+    review_history._overlay_gitlab_revisions(
+        distinct_in,
+        distinct_out,
+        store=no_branch_store,
+        intake_job="submit-review",
+        artifacts=[],
+    )
+    d_index = json.loads((distinct_out / "index.json").read_text(encoding="utf-8"))
+    assert (d_index["limit"], d_index["more_available"], d_index["source"]) == (
+        1,
+        True,
+        distinct_source,
+    )
+
+    # 7. _assemble_review_site handles len(overlay.runs) < in_limit and missing index.json.
+    short_overlay = review_history._OverlayResult(runs=[id1], overlaid_runs=[], baseline_runs=[id1])
+    short_site = tmp_path / "short-site"
+    review_history._assemble_review_site(
+        collide_sel,
+        short_overlay,
+        short_site,
+        public_report_root="https://example.gitlab.io/reports",
+        submission_workflow=PIPELINE_URL,
+        assembler=_fake_assembler,
+        verify_view=False,
+        gitlab_server_url=SERVER_URL,
+        intake_job="submit-review",
+    )
+    s_index = json.loads((short_site / "index.json").read_text(encoding="utf-8"))
+    assert (s_index["limit"], s_index["count"], s_index["more_available"]) == (2, 1, False)
+
+    no_index_in = tmp_path / "no-index-in"
+    (no_index_in / "runs").mkdir(parents=True)
+    shutil.copytree(store1 / "runs" / id1, no_index_in / "runs" / id1)
+    no_index_site = tmp_path / "no-index-site"
+    review_history._assemble_review_site(
+        no_index_in,
+        short_overlay,
+        no_index_site,
+        public_report_root="https://example.gitlab.io/reports",
+        submission_workflow=PIPELINE_URL,
+        assembler=_fake_assembler,
+        verify_view=False,
+        gitlab_server_url=SERVER_URL,
+        intake_job="submit-review",
+    )
+    ni_index = json.loads((no_index_site / "index.json").read_text(encoding="utf-8"))
+    assert (ni_index["limit"], ni_index["source"], ni_index["more_available"]) == (
+        None,
+        None,
+        False,
+    )
+
+    # 8. _read_index_descriptor rejects corrupt JSON and symlinks with clear errors.
+    corrupt = tmp_path / "corrupt-idx"
+    corrupt.mkdir()
+    (corrupt / "index.json").write_text("{bad", encoding="utf-8")
+    with pytest.raises(review_history.ReviewHistoryError, match="corrupt-idx"):
+        review_history._read_index_descriptor(corrupt)
+    sym_dir = tmp_path / "sym-idx"
+    sym_dir.mkdir()
+    (sym_dir / "index.json").symlink_to(hist_exact / "index.json")
+    with pytest.raises(review_history.ReviewHistoryError, match="regular file"):
+        review_history._read_index_descriptor(sym_dir)

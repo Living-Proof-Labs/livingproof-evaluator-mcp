@@ -105,7 +105,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          uv run --no-project --python 3.12 --with . --with livingproof-results==4.8.0 \
+          uv run --no-project --python 3.12 --with . --with livingproof-results==4.12.1 \
             --with livingproof-verifier==20.14.0 python -m livingproof_evaluator_mcp.review_handoff \
             consume --data "$RUNNER_TEMP/reviewed-results" --work "$RUNNER_TEMP/review-handoff"
       # The Results Action's lock pins livingproof-results 4.7.1, which rejects the
@@ -169,11 +169,11 @@ jobs:
             echo "artifact-id=$SAVED_ARTIFACT_ID" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          uv run --no-project --python 3.12 --with . --with livingproof-results==4.8.0 \
+          uv run --no-project --python 3.12 --with . --with livingproof-results==4.12.1 \
             python -c 'import sys; from livingproof_evaluator_mcp.cli import evaluator_mcp; sys.argv[0] = "evaluator-mcp"; evaluator_mcp()' compose-review-run \
             --run "$saved" --output "$RUNNER_TEMP/mock-offer/runs/$RUN_ID" \
             --submission-workflow "https://github.com/$GITHUB_REPOSITORY/actions/workflows/submit-review.yml"
-          uv run --no-project --python 3.12 --with livingproof-results==4.8.0 python -c \
+          uv run --no-project --python 3.12 --with livingproof-results==4.12.1 python -c \
             'import os; from pathlib import Path; from livingproof_results import rebuild_index; rebuild_index(Path(os.environ["RUNNER_TEMP"]) / "mock-offer")'
       - name: Save the report copy of the initial mock run
         id: offer-saved
@@ -238,7 +238,7 @@ jobs:
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
       - name: Prove two accepted receipts, replay and a bad digest without a rerun
         run: |
-          uv run --no-project --python 3.12 --with . --with livingproof-results==4.8.0 \
+          uv run --no-project --python 3.12 --with . --with livingproof-results==4.12.1 \
             --with livingproof-verifier==20.14.0 python tools/prove-mock-review-handoff.py \
             --original "$RUNNER_TEMP/proof-original/runs/$RUN_ID" \
             --output "$RUNNER_TEMP/proof"
@@ -253,7 +253,7 @@ jobs:
       - name: Create a second mock run for the History proof
         id: other-history
         run: |
-          uv run --no-project --python 3.12 --with livingproof-results==4.8.0 python - <<'PY'
+          uv run --no-project --python 3.12 --with livingproof-results==4.12.1 python - <<'PY'
           import os
           from pathlib import Path
 
@@ -328,7 +328,7 @@ jobs:
           ORIGINAL="$RUNNER_TEMP/history-proof-original"
           load() {
             uvx --from livingproof-results-github-actions==4.6.3 \
-              --with livingproof-results==4.8.0 \
+              --with livingproof-results==4.12.1 \
               livingproof-results-github-actions load "$@"
           }
           if ! load "$GITHUB_REPOSITORY" --workflow "$WORKFLOW_FILE" \
