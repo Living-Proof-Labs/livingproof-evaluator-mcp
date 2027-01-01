@@ -21,6 +21,8 @@ from livingproof_evaluator_mcp.gitlab_ci import (
     PROVIDERS,
     GitLabStore,
     _positive_int,
+    gitlab_retained_site_dir,
+    gitlab_review_artifact_roots,
     gitlab_submission_url,
     require_provider,
     safe_extract_zip,
@@ -222,27 +224,30 @@ def _collect_gitlab_snapshots(
         named_r1_present = False
         if root_present:
             candidates_in_job.append((1, root_matches[0], None))
-        for child in sorted(folder.iterdir()):
-            if not child.is_dir():
-                continue
-            match = pattern.fullmatch(child.name)
-            if not match:
-                continue
-            rank = int(match[1])
-            expected_job = original_job if rank == 1 else intake_job
-            if job_name != expected_job:
-                continue
-            saved = child / "runs" / run_id
-            if not (saved / "run.json").is_file():
-                continue
-            if rank == 1:
-                if root_present or named_r1_present:
-                    raise ValueError("Duplicate revision 1 snapshot in GitLab job archive.")
-                named_r1_present = True
-            site_dir = folder / f"{site_prefix}{run_id}-r{rank}"
-            if rank > 1 and not site_dir.is_dir():
-                raise ValueError("Accepted snapshot has no retained report.")
-            candidates_in_job.append((rank, saved, site_dir if site_dir.is_dir() else None))
+        for root in gitlab_review_artifact_roots(folder):
+            for child in sorted(root.iterdir()):
+                if not child.is_dir():
+                    continue
+                match = pattern.fullmatch(child.name)
+                if not match:
+                    continue
+                rank = int(match[1])
+                expected_job = original_job if rank == 1 else intake_job
+                if job_name != expected_job:
+                    continue
+                saved = child / "runs" / run_id
+                if not (saved / "run.json").is_file():
+                    continue
+                if rank == 1:
+                    if root_present or named_r1_present:
+                        raise ValueError("Duplicate revision 1 snapshot in GitLab job archive.")
+                    named_r1_present = True
+                site_dir = gitlab_retained_site_dir(root, run_id, rank, site_prefix)
+                if site_dir is None:
+                    site_dir = root / f"{site_prefix}{run_id}-r{rank}"
+                if rank > 1 and not site_dir.is_dir():
+                    raise ValueError("Accepted snapshot has no retained report.")
+                candidates_in_job.append((rank, saved, site_dir if site_dir.is_dir() else None))
         for rank, saved, site_dir in candidates_in_job:
             state = snapshot(saved)
             if (state.run_id, state.revision) != (run_id, rank):

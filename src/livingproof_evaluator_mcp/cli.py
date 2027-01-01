@@ -41,7 +41,7 @@ def receive_review() -> None:
 @click.option("--output", required=True)
 @click.option("--public-root", default="")
 @click.option("--original-workflow", default="")
-@click.option("--site-prefix", default="livingproof-review-site-")
+@click.option("--site-prefix", default="livingproof-report-site-")
 @click.option("--report-layout", type=click.Choice(["per-run", "shared"]), default="per-run")
 @click.option("--provider", type=click.Choice(["github", "gitlab"]), default="github")
 @click.option("--gitlab-server-url", default="https://gitlab.com")

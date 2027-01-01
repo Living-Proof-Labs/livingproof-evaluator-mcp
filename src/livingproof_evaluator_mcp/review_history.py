@@ -49,6 +49,8 @@ from livingproof_evaluator_mcp.gitlab_ci import (
     PROVIDERS,
     GitLabStore,
     _positive_int,
+    gitlab_retained_site_dir,
+    gitlab_review_artifact_roots,
     gitlab_submission_url,
     load_gitlab_default_branch_history,
     require_provider,
@@ -331,44 +333,47 @@ def _overlay_gitlab_revisions(
                 raise HistoryDownloadError(
                     f"GitLab review artifact for job {artifact_id} could not be downloaded: {exc}"
                 ) from exc
-            for child in sorted(extracted.iterdir()):
-                if not child.is_dir():
-                    continue
-                match = pattern.fullmatch(child.name)
-                if not match:
-                    continue
-                run_id, rank = match.group(1), int(match.group(2))
-                baseline = baselines.get(run_id)
-                if baseline is None:
-                    continue
-                saved = child / "runs" / run_id
-                candidate = verify_run(saved)
-                state = snapshot(saved)
-                if (state.run_id, state.revision) != (run_id, rank):
-                    raise ReviewHistoryError(
-                        "GitLab revision artifact does not match its verified Results manifest."
-                    )
-                site_dir = extracted / f"{paired_artifact_prefix}{run_id}-r{rank}"
-                site_run = site_dir / run_id / "runs" / run_id
-                site_receipts = site_dir / "_receipts"
-                if (
-                    site_dir.is_symlink()
-                    or not site_dir.is_dir()
-                    or not (site_run / "run.json").is_file()
-                    or snapshot(site_run) != state
-                    or site_receipts.is_symlink()
-                    or not site_receipts.is_dir()
-                    or any(path.is_symlink() for path in site_receipts.rglob("*"))
-                ):
-                    raise ReviewHistoryError(
-                        f"Accepted GitLab snapshot {child.name} has no matching retained report."
-                    )
-                baseline_revision = baseline.manifest.get("revision", 1)
-                if rank < baseline_revision:
-                    continue
-                if rank > baseline_revision:
-                    _validate_reviewed_revision(baseline, candidate)
-                candidates_by_run.setdefault(run_id, {})[state] = saved
+            for root in gitlab_review_artifact_roots(extracted):
+                for child in sorted(root.iterdir()):
+                    if not child.is_dir():
+                        continue
+                    match = pattern.fullmatch(child.name)
+                    if not match:
+                        continue
+                    run_id, rank = match.group(1), int(match.group(2))
+                    baseline = baselines.get(run_id)
+                    if baseline is None:
+                        continue
+                    saved = child / "runs" / run_id
+                    candidate = verify_run(saved)
+                    state = snapshot(saved)
+                    if (state.run_id, state.revision) != (run_id, rank):
+                        raise ReviewHistoryError(
+                            "GitLab revision artifact does not match its verified Results manifest."
+                        )
+                    site_dir = gitlab_retained_site_dir(root, run_id, rank, paired_artifact_prefix)
+                    if site_dir is None:
+                        site_dir = root / f"{paired_artifact_prefix}{run_id}-r{rank}"
+                    site_run = site_dir / run_id / "runs" / run_id
+                    site_receipts = site_dir / "_receipts"
+                    if (
+                        site_dir.is_symlink()
+                        or not site_dir.is_dir()
+                        or not (site_run / "run.json").is_file()
+                        or snapshot(site_run) != state
+                        or site_receipts.is_symlink()
+                        or not site_receipts.is_dir()
+                        or any(path.is_symlink() for path in site_receipts.rglob("*"))
+                    ):
+                        raise ReviewHistoryError(
+                            f"Accepted GitLab snapshot {child.name} has no matching retained report."
+                        )
+                    baseline_revision = baseline.manifest.get("revision", 1)
+                    if rank < baseline_revision:
+                        continue
+                    if rank > baseline_revision:
+                        _validate_reviewed_revision(baseline, candidate)
+                    candidates_by_run.setdefault(run_id, {})[state] = saved
 
         for run_id in baseline_ids:
             target = output_dir / "runs" / run_id

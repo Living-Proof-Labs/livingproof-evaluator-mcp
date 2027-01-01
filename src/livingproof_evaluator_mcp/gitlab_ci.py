@@ -1642,3 +1642,31 @@ def load_gitlab_default_branch_history(
     source = {"kind": GITLAB_HISTORY_SOURCE_KIND, "location": store.repo, "ref": branch}
     rebuild_index(output, limit=limit, source=source)
     return {"runs": all_ids[-limit:], "more_available": more_available, "source": source}
+
+
+GITLAB_STAGED_REVIEW_DIR = "review-artifacts"
+GITLAB_REVIEW_SITE_PREFIXES = ("livingproof-report-site-", "livingproof-review-site-")
+
+
+def gitlab_review_artifact_roots(extracted: Path) -> list[Path]:
+    """Return artifact roots, including the staged review-artifacts directory."""
+    roots = [extracted]
+    nested = extracted / GITLAB_STAGED_REVIEW_DIR
+    if nested.is_dir() and not nested.is_symlink():
+        roots.append(nested)
+    return roots
+
+
+def gitlab_retained_site_dir(root: Path, run_id: str, rank: int, site_prefix: str) -> Path | None:
+    """Find the retained review site, accepting the earlier GitLab staging prefix."""
+    found: list[Path] = []
+    prefixes = [site_prefix, *[p for p in GITLAB_REVIEW_SITE_PREFIXES if p != site_prefix]]
+    for prefix in prefixes:
+        path = root / f"{prefix}{run_id}-r{rank}"
+        if path.is_symlink():
+            raise ValueError("Unsafe symlink in retained GitLab review report.")
+        if path.is_dir():
+            found.append(path)
+    if len(found) > 1:
+        raise ValueError("Duplicate retained GitLab review report for one revision.")
+    return found[0] if found else None
