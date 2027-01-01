@@ -13,6 +13,7 @@ from livingproof_results import rebuild_index, select_latest_snapshot, verify_ru
 from .gitlab_ci import (
     GITLAB_DEFAULT_INTAKE_JOB,
     GITLAB_DEFAULT_SERVER,
+    GITLAB_INTAKE_PIPELINE_SOURCES,
     PROVIDER_GITHUB,
     PROVIDER_GITLAB,
     gitlab_submission_url,
@@ -79,27 +80,34 @@ def select_handoff(run, artifacts, *, run_id, repository, repository_id):
 
 def select_gitlab_handoff(
     job,
-    pipeline_jobs,
+    pipeline_jobs=None,
     *,
     job_id,
     project_id,
     default_branch,
+    protected_branches=None,
     intake_job=GITLAB_DEFAULT_INTAKE_JOB,
     expected_actor=None,
     expected_actor_id=None,
 ):
-    """Validate a successful, un-retried manual GitLab review intake job."""
+    """Validate a successful API-dispatched GitLab review intake job on a protected branch."""
     validated_job, pipeline, user = validate_gitlab_job(
         job,
         pipeline_jobs,
         project_id=project_id,
         default_branch=default_branch,
         job_name=intake_job,
-        require_manual=True,
+        require_manual=False,
+        allowed_sources=GITLAB_INTAKE_PIPELINE_SOURCES,
         allowed_statuses=frozenset({"success"}),
         expected_job_id=job_id,
         expected_actor=expected_actor,
         expected_actor_id=expected_actor_id,
+        check_first_attempt=False,
+        require_pipeline_user=True,
+        reject_bot=True,
+        require_protected=True,
+        protected_branches=protected_branches,
     )
     return {
         "id": validated_job["id"],

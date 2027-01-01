@@ -35,6 +35,7 @@ ACTOR = "alice.reviewer"
 ACTOR_ID = 314
 SERVER_URL = "https://gitlab.com"
 PIPELINE_URL = f"{SERVER_URL}/{PROJECT_PATH}/-/pipelines/new"
+PROTECTED_BRANCHES = [{"name": "main", "allow_force_push": False}]
 
 
 @pytest.fixture
@@ -51,10 +52,10 @@ def gitlab_context() -> dict[str, str]:
         "CI_PROJECT_PATH": PROJECT_PATH,
         "CI_PROJECT_ID": str(PROJECT_ID),
         "CI_PIPELINE_ID": str(PIPELINE_ID),
-        "CI_PIPELINE_SOURCE": "web",
+        "CI_PIPELINE_SOURCE": "api",
         "CI_JOB_ID": str(JOB_ID),
         "CI_JOB_NAME": "submit-review",
-        "CI_JOB_MANUAL": "true",
+        "CI_COMMIT_REF_PROTECTED": "true",
         "CI_DEFAULT_BRANCH": "main",
         "CI_COMMIT_BRANCH": "main",
         "CI_COMMIT_REF_NAME": "main",
@@ -70,21 +71,19 @@ def gitlab_job() -> dict:
         "id": JOB_ID,
         "name": "submit-review",
         "status": "running",
-        "when": "manual",
         "tag": False,
         "ref": "main",
-        "retried": False,
         "commit": {"id": SHA},
         "pipeline": {
             "id": PIPELINE_ID,
             "project_id": PROJECT_ID,
             "ref": "main",
             "sha": SHA,
-            "source": "web",
+            "source": "api",
             "status": "success",
             "user": {"id": ACTOR_ID, "username": ACTOR},
         },
-        "user": {"id": ACTOR_ID, "username": ACTOR},
+        "user": {"id": ACTOR_ID, "username": ACTOR, "bot": False, "state": "active"},
     }
 
 
@@ -131,7 +130,7 @@ def _write_gitlab_receipt(
         {"inputs": review_payload},
         folder,
         job=job,
-        pipeline_jobs=[job],
+        protected_branches=PROTECTED_BRANCHES,
         intake_job=intake_job,
     )
 
@@ -168,7 +167,7 @@ def test_trusted_gitlab_submission_writes_provider_bound_receipt(
         event,
         tmp_path,
         job=gitlab_job,
-        pipeline_jobs=[gitlab_job],
+        protected_branches=PROTECTED_BRANCHES,
     )
     assert accepted is True
     raw = (tmp_path / "submitted-payload.json").read_bytes()
@@ -198,7 +197,7 @@ def test_gitlab_dry_run_writes_nothing(
         {"inputs": payload | {"dry_run": "true"}},
         tmp_path,
         job=gitlab_job,
-        pipeline_jobs=[gitlab_job],
+        protected_branches=PROTECTED_BRANCHES,
     )
     assert accepted is False
     assert list(tmp_path.iterdir()) == []
@@ -213,7 +212,9 @@ def test_gitlab_dry_run_writes_nothing(
         ({"CI_COMMIT_REF_NAME": ""}, {}),
         ({"CI_COMMIT_SHA": ""}, {}),
         ({"CI_PIPELINE_SOURCE": "merge_request_event"}, {}),
-        ({"CI_JOB_MANUAL": "false"}, {}),
+        ({"CI_COMMIT_REF_PROTECTED": "false"}, {}),
+        ({"CI_PIPELINE_SOURCE": "push"}, {}),
+        ({"CI_PIPELINE_SOURCE": "web"}, {}),
         ({}, {"ref": "feature/branch"}),
         (
             {},
@@ -223,7 +224,7 @@ def test_gitlab_dry_run_writes_nothing(
                     "project_id": PROJECT_ID,
                     "ref": "feature/branch",
                     "sha": SHA,
-                    "source": "web",
+                    "source": "api",
                 }
             },
         ),
@@ -235,12 +236,10 @@ def test_gitlab_dry_run_writes_nothing(
                     "project_id": True,
                     "ref": "main",
                     "sha": SHA,
-                    "source": "web",
+                    "source": "api",
                 }
             },
         ),
-        ({}, {"when": "on_success"}),
-        ({}, {"when": None}),
         ({}, {"tag": True}),
     ],
 )
@@ -264,55 +263,66 @@ def test_rejects_non_default_branch_and_ineligible_gitlab_trigger(
     assert list(tmp_path.iterdir()) == []
 
 
-def test_rejects_omitted_when_field(
-    gitlab_context: dict[str, str],
-    gitlab_job: dict,
-    payload: dict[str, str],
-    tmp_path: Path,
-) -> None:
+def test_rejects_omitted_when_field(gitlab_job: dict) -> None:
     without_when = {k: v for k, v in gitlab_job.items() if k != "when"}
     with pytest.raises(ValueError, match="manual"):
-        submit_review.receive_gitlab(
-            gitlab_context,
-            {"inputs": payload},
-            tmp_path,
-            job=without_when,
-            pipeline_jobs=[without_when],
+        gitlab_ci.validate_gitlab_job(
+            without_when,
+            [without_when | {"retried": False}],
+            project_id=PROJECT_ID,
+            default_branch="main",
+            job_name="submit-review",
+            require_manual=True,
+            allowed_statuses=frozenset({"running", "success"}),
         )
-    assert list(tmp_path.iterdir()) == []
 
 
-def test_rejects_gitlab_rerun_and_missing_api_history(
-    gitlab_context: dict[str, str],
-    gitlab_job: dict,
-    payload: dict[str, str],
-    tmp_path: Path,
-) -> None:
+def test_rejects_gitlab_rerun_and_missing_api_history(gitlab_job: dict) -> None:
+    job_with_flags = gitlab_job | {"retried": False}
     with pytest.raises(ValueError, match="include_retried"):
-        submit_review.receive_gitlab(
-            gitlab_context, {"inputs": payload}, tmp_path, job=gitlab_job, pipeline_jobs=None
+        gitlab_ci.validate_gitlab_job(
+            job_with_flags,
+            None,
+            project_id=PROJECT_ID,
+            default_branch="main",
+            job_name="submit-review",
+            allowed_statuses=frozenset({"running", "success"}),
+            check_first_attempt=True,
         )
     with pytest.raises(ValueError, match="include_retried"):
-        submit_review.receive_gitlab(
-            gitlab_context, {"inputs": payload}, tmp_path, job=None, pipeline_jobs=[gitlab_job]
+        gitlab_ci.validate_gitlab_job(
+            None,
+            [job_with_flags],
+            project_id=PROJECT_ID,
+            default_branch="main",
+            job_name="submit-review",
+            allowed_statuses=frozenset({"running", "success"}),
+            check_first_attempt=True,
         )
 
     retried = gitlab_job | {"retried": True}
     with pytest.raises(ValueError, match="first attempt"):
-        submit_review.receive_gitlab(
-            gitlab_context, {"inputs": payload}, tmp_path, job=retried, pipeline_jobs=[retried]
+        gitlab_ci.validate_gitlab_job(
+            retried,
+            [retried],
+            project_id=PROJECT_ID,
+            default_branch="main",
+            job_name="submit-review",
+            allowed_statuses=frozenset({"running", "success"}),
+            check_first_attempt=True,
         )
 
     earlier_attempt = gitlab_job | {"id": JOB_ID - 1, "retried": True}
     with pytest.raises(ValueError, match="first attempt"):
-        submit_review.receive_gitlab(
-            gitlab_context,
-            {"inputs": payload},
-            tmp_path,
-            job=gitlab_job,
-            pipeline_jobs=[earlier_attempt, gitlab_job],
+        gitlab_ci.validate_gitlab_job(
+            job_with_flags,
+            [earlier_attempt, job_with_flags],
+            project_id=PROJECT_ID,
+            default_branch="main",
+            job_name="submit-review",
+            allowed_statuses=frozenset({"running", "success"}),
+            check_first_attempt=True,
         )
-    assert list(tmp_path.iterdir()) == []
 
 
 def test_is_first_job_attempt_rejects_malformed_pipeline_and_non_bool_retried(
@@ -368,7 +378,11 @@ def test_rejects_mismatched_pipeline_creator_on_manual_intake(
     }
     with pytest.raises(ValueError, match="pipeline creator"):
         submit_review.receive_gitlab(
-            gitlab_context, {"inputs": payload}, tmp_path, job=spoofed, pipeline_jobs=[spoofed]
+            gitlab_context,
+            {"inputs": payload},
+            tmp_path,
+            job=spoofed,
+            protected_branches=PROTECTED_BRANCHES,
         )
 
 
@@ -577,10 +591,10 @@ def test_gitlab_handoff_validates_pipeline_id_and_rejects_cross_provider_collisi
     completed_job = gitlab_job | {"status": "success"}
     receiver = review_handoff.select_gitlab_handoff(
         completed_job,
-        [completed_job],
         job_id=JOB_ID,
         project_id=PROJECT_ID,
         default_branch="main",
+        protected_branches=PROTECTED_BRANCHES,
         expected_actor=ACTOR,
         expected_actor_id=ACTOR_ID,
     )
@@ -708,7 +722,7 @@ def test_gitlab_history_overlay_publication_and_store_defaults(
             "project_id": PROJECT_ID,
             "ref": "main",
             "sha": SHA,
-            "source": "web",
+            "source": "api",
             "status": "success",
             "user": {"id": ACTOR_ID, "username": ACTOR},
         },
@@ -775,6 +789,7 @@ def test_gitlab_history_overlay_publication_and_store_defaults(
     }
     responses = {
         f"/projects/{PROJECT_ID}": _project_record(),
+        f"/projects/{PROJECT_ID}/protected_branches?per_page=100&page=1": PROTECTED_BRANCHES,
         f"/projects/{PROJECT_ID}/pipelines?ref=main&status=success&per_page=100&page=1": [
             producer_job["pipeline"],
             custom_intake["pipeline"],
@@ -921,10 +936,10 @@ def _realistic_rest_job(
             "project_id": PROJECT_ID,
             "ref": "main",
             "sha": SHA,
-            "source": "web",
+            "source": "api",
             "status": "success",
         },
-        "user": {"id": user_id, "username": username, "bot": False},
+        "user": {"id": user_id, "username": username, "bot": False, "state": "active"},
     }
 
 
@@ -934,7 +949,7 @@ def _realistic_pipeline_detail(*, user_id: int = ACTOR_ID, username: str = ACTOR
         "project_id": PROJECT_ID,
         "ref": "main",
         "sha": SHA,
-        "source": "web",
+        "source": "api",
         "status": "success",
         "user": {"id": user_id, "username": username},
     }
@@ -954,215 +969,92 @@ def test_rejects_missing_pipeline_user_on_manual_intake(
             {"inputs": payload},
             tmp_path,
             job=job_no_user,
-            pipeline_jobs=[job_no_user],
+            protected_branches=PROTECTED_BRANCHES,
         )
 
 
 def test_realistic_rest_plus_graphql_enrichment_and_trusted() -> None:
     rest_job = _realistic_rest_job()
     pipeline_detail = _realistic_pipeline_detail()
-    rest_responses = {
-        f"/projects/{PROJECT_ID}": _project_record(),
-        f"/projects/{PROJECT_ID}/jobs/{JOB_ID}": rest_job,
-        f"/projects/{PROJECT_ID}/pipelines/{PIPELINE_ID}": pipeline_detail,
-        f"/projects/{PROJECT_ID}/pipelines/{PIPELINE_ID}/jobs?include_retried=true&per_page=100&page=1": [
-            rest_job
-        ],
-    }
 
-    def fake_rest(url: str, _hdr: dict[str, str]):
-        suffix = url.removeprefix(f"{SERVER_URL}/api/v4")
-        return rest_responses[suffix], ""
-
-    def make_graphql(
+    def make_store(
         *,
-        manual_job: bool = True,
-        retried: bool = False,
-        extra_nodes: list[dict] | None = None,
-        gql_user_id: int = ACTOR_ID,
-        gql_pipeline_user: dict | None = None,
-        gql_sha: str = SHA,
-        gql_project_id: int = PROJECT_ID,
-        gql_project_path: str = PROJECT_PATH,
+        job_override: dict | None = None,
+        pipeline_override: dict | None = None,
+        protected: list[dict] | None = None,
     ):
-        pages = [
-            {
-                "project": {
-                    "id": f"gid://gitlab/Project/{gql_project_id}",
-                    "fullPath": gql_project_path,
-                    "pipeline": {
-                        "id": f"gid://gitlab/Ci::Pipeline/{PIPELINE_ID}",
-                        "sha": gql_sha,
-                        "ref": "main",
-                        "source": "web",
-                        "user": gql_pipeline_user
-                        or {"id": f"gid://gitlab/User/{ACTOR_ID}", "username": ACTOR},
-                        "jobs": {
-                            "pageInfo": {"hasNextPage": True, "endCursor": "cursor-1"},
-                            "nodes": [
-                                {
-                                    "id": f"gid://gitlab/Ci::Build/{JOB_ID}",
-                                    "name": "submit-review",
-                                    "status": "SUCCESS",
-                                    "manualJob": manual_job,
-                                    "retried": retried,
-                                    "userId": f"gid://gitlab/User/{gql_user_id}",
-                                }
-                            ],
-                        },
-                    },
-                }
-            },
-            {
-                "project": {
-                    "id": f"gid://gitlab/Project/{gql_project_id}",
-                    "fullPath": gql_project_path,
-                    "pipeline": {
-                        "id": f"gid://gitlab/Ci::Pipeline/{PIPELINE_ID}",
-                        "sha": gql_sha,
-                        "ref": "main",
-                        "source": "web",
-                        "user": gql_pipeline_user
-                        or {"id": f"gid://gitlab/User/{ACTOR_ID}", "username": ACTOR},
-                        "jobs": {
-                            "pageInfo": {"hasNextPage": False, "endCursor": None},
-                            "nodes": extra_nodes or [],
-                        },
-                    },
-                }
-            },
-        ]
-        seen_after: list[str | None] = []
+        job_rec = rest_job if job_override is None else (rest_job | job_override)
+        pipe_rec = (
+            pipeline_detail if pipeline_override is None else (pipeline_detail | pipeline_override)
+        )
+        rest_responses = {
+            f"/projects/{PROJECT_ID}": _project_record(),
+            f"/projects/{PROJECT_ID}/pipelines?ref=main&status=success&per_page=100&page=1": [
+                pipe_rec
+            ],
+            f"/projects/{PROJECT_ID}/pipelines/{PIPELINE_ID}": pipe_rec,
+            f"/projects/{PROJECT_ID}/pipelines/{PIPELINE_ID}/jobs?include_retried=true&per_page=100&page=1": [
+                job_rec
+            ],
+            f"/projects/{PROJECT_ID}/protected_branches?per_page=100&page=1": (
+                PROTECTED_BRANCHES if protected is None else protected
+            ),
+        }
 
-        def _fetch(url: str, headers: dict[str, str], _q: str, variables: dict):
-            assert url == f"{SERVER_URL}/api/graphql"
-            assert "PRIVATE-TOKEN" in headers
-            seen_after.append(variables.get("after"))
-            return pages[0] if variables.get("after") is None else pages[1]
+        def fake_rest(url: str, headers: dict[str, str]):
+            assert "JOB-TOKEN" in headers
+            suffix = url.removeprefix(f"{SERVER_URL}/api/v4")
+            if suffix == f"/projects/{PROJECT_ID}/jobs/{JOB_ID}":
+                raise AssertionError("CI_JOB_TOKEN must not call /projects/:id/jobs/:id")
+            return rest_responses[suffix], ""
 
-        return _fetch, seen_after
+        def forbid_graphql(*_args, **_kwargs):
+            raise AssertionError("Simplified GitLab intake must not require GraphQL")
 
-    def make_store(gql_fn, rest_fn=fake_rest):
-        return gitlab_ci.GitLabStore(
+        store = gitlab_ci.GitLabStore(
             PROJECT_PATH,
             server_url=SERVER_URL,
             project_id=PROJECT_ID,
             default_branch="main",
-            auth_headers={"PRIVATE-TOKEN": "tok"},
-            json_fetcher=rest_fn,
-            graphql_fetcher=gql_fn,
+            auth_headers={"JOB-TOKEN": "job-tok"},
+            json_fetcher=fake_rest,
+            graphql_fetcher=forbid_graphql,
         )
+        store.fetch_pipeline_jobs(PIPELINE_ID)
+        return store
 
-    gql_ok, seen = make_graphql()
-    assert make_store(gql_ok).trusted(JOB_ID, "submit-review") is True
-    assert seen == [None, "cursor-1"]
-
-    # Non-manual job, retried job, mismatched job user, mismatched pipeline user,
-    # mismatched project/sha, and same-name non-build bridge job must all fail closed.
-    assert make_store(make_graphql(manual_job=False)[0]).trusted(JOB_ID, "submit-review") is False
-    assert make_store(make_graphql(retried=True)[0]).trusted(JOB_ID, "submit-review") is False
-    assert make_store(make_graphql(gql_user_id=999)[0]).trusted(JOB_ID, "submit-review") is False
-    assert make_store(make_graphql(gql_sha="c" * 40)[0]).trusted(JOB_ID, "submit-review") is False
-    assert make_store(make_graphql(gql_project_id=999)[0]).trusted(JOB_ID, "submit-review") is False
-    assert (
-        make_store(make_graphql(gql_project_path="other/proj")[0]).trusted(JOB_ID, "submit-review")
-        is False
-    )
+    assert make_store().trusted(JOB_ID, "submit-review") is True
     assert (
         make_store(
-            make_graphql(gql_pipeline_user={"id": "gid://gitlab/User/999", "username": "other"})[0]
+            job_override={
+                "user": {"id": ACTOR_ID, "username": ACTOR, "bot": True, "state": "active"}
+            }
         ).trusted(JOB_ID, "submit-review")
         is False
     )
-    bridge = {
-        "id": f"gid://gitlab/Ci::Bridge/{JOB_ID + 10}",
-        "name": "submit-review",
-        "status": "SUCCESS",
-        "manualJob": True,
-        "retried": False,
-        "userId": None,
-    }
     assert (
-        make_store(make_graphql(extra_nodes=[bridge])[0]).trusted(JOB_ID, "submit-review") is False
-    )
-
-    # Duplicate GraphQL build ID across pages must fail closed (even if page 2 flips flags).
-    dup_node = {
-        "id": f"gid://gitlab/Ci::Build/{JOB_ID}",
-        "name": "submit-review",
-        "status": "SUCCESS",
-        "manualJob": True,
-        "retried": False,
-        "userId": f"gid://gitlab/User/{ACTOR_ID}",
-    }
-    with pytest.raises(ValueError, match="duplicate job"):
-        make_store(
-            make_graphql(manual_job=False, retried=True, extra_nodes=[dup_node])[0]
-        ).fetch_pipeline_job_flags(PIPELINE_ID)
-
-    # GraphQL-only earlier attempt omitted from REST pipeline_jobs must fail closed.
-    gql_only_attempt1 = {
-        "id": f"gid://gitlab/Ci::Build/{JOB_ID - 1}",
-        "name": "submit-review",
-        "status": "SUCCESS",
-        "manualJob": True,
-        "retried": True,
-        "userId": f"gid://gitlab/User/{ACTOR_ID}",
-    }
-    assert (
-        make_store(make_graphql(extra_nodes=[gql_only_attempt1])[0]).trusted(
+        make_store(job_override={"pipeline": rest_job["pipeline"] | {"source": "push"}}).trusted(
             JOB_ID, "submit-review"
         )
         is False
     )
-
-    # Conflicting pre-existing REST pipeline user or looping cursor must fail closed.
-    other_pipeline = _realistic_pipeline_detail(user_id=999, username="other")
-    bad_rest = rest_responses | {f"/projects/{PROJECT_ID}/pipelines/{PIPELINE_ID}": other_pipeline}
     assert (
-        make_store(
-            make_graphql()[0],
-            rest_fn=lambda url, _hdr: (bad_rest[url.removeprefix(f"{SERVER_URL}/api/v4")], ""),
-        ).trusted(JOB_ID, "submit-review")
+        make_store(job_override={"pipeline": rest_job["pipeline"] | {"source": "web"}}).trusted(
+            JOB_ID, "submit-review"
+        )
         is False
     )
-
-    def looping_gql(_url: str, _hdr: dict[str, str], _q: str, _vars: dict):
-        return {
-            "project": {
-                "id": f"gid://gitlab/Project/{PROJECT_ID}",
-                "fullPath": PROJECT_PATH,
-                "pipeline": {
-                    "id": f"gid://gitlab/Ci::Pipeline/{PIPELINE_ID}",
-                    "sha": SHA,
-                    "ref": "main",
-                    "source": "web",
-                    "user": {"id": f"gid://gitlab/User/{ACTOR_ID}", "username": ACTOR},
-                    "jobs": {
-                        "pageInfo": {"hasNextPage": True, "endCursor": "same-cursor"},
-                        "nodes": [],
-                    },
-                },
-            }
-        }
-
-    with pytest.raises(ValueError, match="cursor"):
-        make_store(looping_gql).fetch_pipeline_job_flags(PIPELINE_ID)
-
-    # Attempt 2 (earlier attempt present in REST include_retried=true and GraphQL) must fail.
-    attempt1 = _realistic_rest_job(job_id=JOB_ID - 1)
-    retry_rest = rest_responses | {
-        f"/projects/{PROJECT_ID}/pipelines/{PIPELINE_ID}/jobs?include_retried=true&per_page=100&page=1": [
-            attempt1,
-            rest_job,
-        ]
-    }
-    gql_retry, _ = make_graphql(extra_nodes=[gql_only_attempt1])
+    assert make_store(protected=[]).trusted(JOB_ID, "submit-review") is False
     assert (
-        make_store(
-            gql_retry,
-            rest_fn=lambda url, _hdr: (retry_rest[url.removeprefix(f"{SERVER_URL}/api/v4")], ""),
-        ).trusted(JOB_ID, "submit-review")
+        make_store(protected=[{"name": "main", "allow_force_push": True}]).trusted(
+            JOB_ID, "submit-review"
+        )
+        is False
+    )
+    assert (
+        make_store(pipeline_override={"user": {"id": 999, "username": "other.user"}}).trusted(
+            JOB_ID, "submit-review"
+        )
         is False
     )
 
@@ -1177,7 +1069,7 @@ def test_enrich_job_with_metadata_guards_and_non_mutation() -> None:
             "project_id": PROJECT_ID,
             "sha": SHA,
             "ref": "main",
-            "source": "web",
+            "source": "api",
             "user": {"id": ACTOR_ID, "username": ACTOR},
         },
         "jobs": {
@@ -1249,60 +1141,26 @@ def test_fetch_current_job_and_submit_review_main_tokens(
     rest_job = _realistic_rest_job(status="running")
     pipeline_detail = _realistic_pipeline_detail()
     calls: list[str] = []
-    real_graphql = gitlab_ci._gitlab_post_graphql
 
     def fake_get_json(url: str, headers: dict[str, str]):
         suffix = url.removeprefix(f"{SERVER_URL}/api/v4")
-        is_job_token = any(k.casefold() == "job-token" for k in headers)
         calls.append(f"{next(iter(headers))}:{suffix}")
         if suffix == f"/projects/{PROJECT_ID}":
             return _project_record(), ""
         if suffix == "/job":
+            assert "JOB-TOKEN" in headers
             return rest_job, ""
         if suffix == f"/projects/{PROJECT_ID}/jobs/{JOB_ID}":
-            if is_job_token:
-                raise AssertionError("JOB-TOKEN must use GET /job, not /projects/:id/jobs/:id")
-            return rest_job, ""
+            raise AssertionError("submit_review.main must use GET /job with CI_JOB_TOKEN")
         if suffix == f"/projects/{PROJECT_ID}/pipelines/{PIPELINE_ID}":
             return pipeline_detail, ""
-        if suffix == (
-            f"/projects/{PROJECT_ID}/pipelines/{PIPELINE_ID}/jobs"
-            "?include_retried=true&per_page=100&page=1"
-        ):
-            return [rest_job], ""
+        if suffix == f"/projects/{PROJECT_ID}/protected_branches?per_page=100&page=1":
+            return PROTECTED_BRANCHES, ""
         raise AssertionError(f"Unexpected REST call: {suffix}")
 
-    def fake_graphql(url: str, headers: dict[str, str], _q: str, _vars: dict):
-        if any(k.casefold() == "job-token" for k in headers):
-            return real_graphql(url, headers, _q, _vars)
-        return {
-            "project": {
-                "id": f"gid://gitlab/Project/{PROJECT_ID}",
-                "fullPath": PROJECT_PATH,
-                "pipeline": {
-                    "id": f"gid://gitlab/Ci::Pipeline/{PIPELINE_ID}",
-                    "sha": SHA,
-                    "ref": "main",
-                    "source": "web",
-                    "user": {"id": f"gid://gitlab/User/{ACTOR_ID}", "username": ACTOR},
-                    "jobs": {
-                        "pageInfo": {"hasNextPage": False, "endCursor": None},
-                        "nodes": [
-                            {
-                                "id": f"gid://gitlab/Ci::Build/{JOB_ID}",
-                                "name": "submit-review",
-                                "status": "RUNNING",
-                                "manualJob": True,
-                                "retried": False,
-                                "userId": f"gid://gitlab/User/{ACTOR_ID}",
-                            }
-                        ],
-                    },
-                },
-            }
-        }
+    def forbid_graphql(*_args, **_kwargs):
+        raise AssertionError("submit_review.main must not call GitLab GraphQL")
 
-    # Direct fetch_current_job verifies job ID.
     job_store = gitlab_ci.GitLabStore(
         PROJECT_PATH,
         server_url=SERVER_URL,
@@ -1316,7 +1174,7 @@ def test_fetch_current_job_and_submit_review_main_tokens(
         job_store.fetch_current_job(JOB_ID + 1)
 
     monkeypatch.setattr(gitlab_ci, "_gitlab_get_json", fake_get_json)
-    monkeypatch.setattr(gitlab_ci, "_gitlab_post_graphql", fake_graphql)
+    monkeypatch.setattr(gitlab_ci, "_gitlab_post_graphql", forbid_graphql)
     monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
     monkeypatch.delenv("REVIEW_OUTPUT", raising=False)
 
@@ -1331,23 +1189,266 @@ def test_fetch_current_job_and_submit_review_main_tokens(
         "REVIEW_OUTPUT": str(tmp_path / "review-output"),
     }
 
-    # CI_JOB_TOKEN path uses GET /job and fails closed honestly when GraphQL is unavailable.
     monkeypatch.delenv("GITLAB_TOKEN", raising=False)
+    (tmp_path / "receipt-job").mkdir()
     for k, v in (gitlab_context | env_inputs | {"CI_JOB_TOKEN": "job-tok"}).items():
         monkeypatch.setenv(k, v)
-    with pytest.raises(SystemExit, match="CI_JOB_TOKEN cannot query GitLab GraphQL"):
-        submit_review.main()
-    assert "JOB-TOKEN:/job" in calls
-    assert not (tmp_path / "receipt-job").exists()
-
-    # GITLAB_TOKEN path enriches REST + GraphQL and writes a valid receipt.
-    calls.clear()
-    monkeypatch.setenv("GITLAB_TOKEN", "read-tok")
-    monkeypatch.setenv("REVIEW_RECEIPT_DIR", str(tmp_path / "receipt-pat"))
-    (tmp_path / "receipt-pat").mkdir()
     submit_review.main()
-    assert f"PRIVATE-TOKEN:/projects/{PROJECT_ID}/jobs/{JOB_ID}" in calls
-    assert (tmp_path / "receipt-pat" / "accepted-review.json").is_file()
-    meta = json.loads((tmp_path / "receipt-pat" / "accepted-review.json").read_text("utf-8"))
+    assert "JOB-TOKEN:/job" in calls
+    assert f"JOB-TOKEN:/projects/{PROJECT_ID}/protected_branches?per_page=100&page=1" in calls
+    assert (tmp_path / "receipt-job" / "accepted-review.json").is_file()
+    meta = json.loads((tmp_path / "receipt-job" / "accepted-review.json").read_text("utf-8"))
     assert meta["actor"] == ACTOR
     assert meta["provider"] == "gitlab"
+
+    calls.clear()
+    monkeypatch.setenv("GITLAB_TOKEN", "pat-should-not-override")
+    monkeypatch.setenv("REVIEW_RECEIPT_DIR", str(tmp_path / "receipt-both"))
+    (tmp_path / "receipt-both").mkdir()
+    submit_review.main()
+    assert "JOB-TOKEN:/job" in calls
+    assert all(call.startswith("JOB-TOKEN:") for call in calls)
+
+    monkeypatch.delenv("CI_JOB_TOKEN", raising=False)
+    monkeypatch.setenv("REVIEW_RECEIPT_DIR", str(tmp_path / "receipt-no-job-token"))
+    (tmp_path / "receipt-no-job-token").mkdir()
+    with pytest.raises(SystemExit, match="CI_JOB_TOKEN is required"):
+        submit_review.main()
+
+
+def test_gitlab_simplified_intake_rejects_bots_non_api_sources_and_unprotected_branch(
+    gitlab_context: dict[str, str],
+    gitlab_job: dict,
+    payload: dict[str, str],
+    tmp_path: Path,
+) -> None:
+    bot_job = gitlab_job | {"user": gitlab_job["user"] | {"bot": True}}
+    with pytest.raises(ValueError, match="bot and service accounts"):
+        submit_review.receive_gitlab(
+            gitlab_context,
+            {"inputs": payload},
+            tmp_path,
+            job=bot_job,
+            protected_branches=PROTECTED_BRANCHES,
+        )
+
+    no_bot_flag = gitlab_job | {"user": {"id": ACTOR_ID, "username": ACTOR}}
+    with pytest.raises(ValueError, match="bot and service accounts"):
+        submit_review.receive_gitlab(
+            gitlab_context,
+            {"inputs": payload},
+            tmp_path,
+            job=no_bot_flag,
+            protected_branches=PROTECTED_BRANCHES,
+        )
+
+    inactive_job = gitlab_job | {"user": gitlab_job["user"] | {"state": "blocked"}}
+    with pytest.raises(ValueError, match="active"):
+        submit_review.receive_gitlab(
+            gitlab_context,
+            {"inputs": payload},
+            tmp_path,
+            job=inactive_job,
+            protected_branches=PROTECTED_BRANCHES,
+        )
+
+    for bad_source in ("push", "web", "trigger", "merge_request_event"):
+        bad_job = gitlab_job | {"pipeline": gitlab_job["pipeline"] | {"source": bad_source}}
+        with pytest.raises(ValueError):
+            submit_review.receive_gitlab(
+                gitlab_context | {"CI_PIPELINE_SOURCE": bad_source},
+                {"inputs": payload},
+                tmp_path,
+                job=bad_job,
+                protected_branches=PROTECTED_BRANCHES,
+            )
+
+    with pytest.raises(ValueError, match="protected default branch"):
+        submit_review.receive_gitlab(
+            gitlab_context | {"CI_COMMIT_REF_PROTECTED": "false"},
+            {"inputs": payload},
+            tmp_path,
+            job=gitlab_job,
+            protected_branches=PROTECTED_BRANCHES,
+        )
+    with pytest.raises(ValueError, match="must be protected"):
+        submit_review.receive_gitlab(
+            gitlab_context,
+            {"inputs": payload},
+            tmp_path,
+            job=gitlab_job,
+            protected_branches=[],
+        )
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_gitlab_repeat_submission_is_idempotent_and_rejects_conflict(
+    saved: Path,
+    gitlab_context: dict[str, str],
+    gitlab_job: dict,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from livingproof_evaluator_mcp import review_report
+
+    monkeypatch.setattr(review_report, "_default_assembler", _fake_assembler)
+    monkeypatch.setattr(review_report, "_verify_installed_view", lambda _out: {"version": "0.0.0"})
+    run_id = verify_run(saved).id
+    digest = sha256((saved / "run.json").read_bytes()).hexdigest()
+
+    staged_root = tmp_path / "producer-artifact"
+    copy_golden(staged_root / "staged-results")
+    r1_zip = _zip_directory(staged_root)
+
+    producer_job = {
+        "id": 6001,
+        "name": "stage-results",
+        "status": "success",
+        "tag": False,
+        "ref": "main",
+        "artifacts_file": {"filename": "artifacts.zip"},
+        "commit": {"id": SHA},
+        "pipeline": {
+            "id": 9101,
+            "project_id": PROJECT_ID,
+            "ref": "main",
+            "sha": SHA,
+            "source": "push",
+            "status": "success",
+        },
+        "user": {"id": 888, "username": "ci-bot", "bot": True},
+    }
+    intake_job_rec = gitlab_job | {
+        "id": 6002,
+        "name": "submit-review",
+        "status": "success",
+        "artifacts_file": {"filename": "artifacts.zip"},
+        "pipeline": {
+            "id": 9102,
+            "project_id": PROJECT_ID,
+            "ref": "main",
+            "sha": SHA,
+            "source": "api",
+            "status": "success",
+            "user": {"id": ACTOR_ID, "username": ACTOR},
+        },
+    }
+
+    review_payload = {
+        "run_id": run_id,
+        "run_sha256": digest,
+        "request_id": "idempotent-req-1",
+        "verdict": "PASS",
+        "rationale": "Checked Burger hallway video and MCAP.",
+        "assisting_client": "claude",
+    }
+    receipt1 = tmp_path / "receipt1"
+    _write_gitlab_receipt(
+        receipt1,
+        gitlab_context | {"CI_JOB_ID": "6002", "CI_PIPELINE_ID": "9102"},
+        intake_job_rec,
+        review_payload,
+    )
+
+    zips: dict[str, bytes] = {f"/projects/{PROJECT_ID}/jobs/6001/artifacts": r1_zip}
+    pipelines = [producer_job["pipeline"]]
+    pipeline_jobs_map = {9101: [producer_job]}
+
+    def fake_json(url: str, _hdr: dict[str, str]):
+        suffix = url.removeprefix(f"{SERVER_URL}/api/v4")
+        if suffix == f"/projects/{PROJECT_ID}":
+            return _project_record(), ""
+        if suffix == f"/projects/{PROJECT_ID}/protected_branches?per_page=100&page=1":
+            return PROTECTED_BRANCHES, ""
+        if (
+            suffix
+            == f"/projects/{PROJECT_ID}/pipelines?ref=main&status=success&per_page=100&page=1"
+        ):
+            return list(pipelines), ""
+        for pid, pjobs in pipeline_jobs_map.items():
+            if (
+                suffix
+                == f"/projects/{PROJECT_ID}/pipelines/{pid}/jobs?include_retried=true&per_page=100&page=1"
+            ):
+                return list(pjobs), ""
+            if suffix == f"/projects/{PROJECT_ID}/pipelines/{pid}":
+                return pjobs[0]["pipeline"], ""
+        raise AssertionError(f"Unexpected REST call: {suffix}")
+
+    def make_store():
+        return gitlab_ci.GitLabStore(
+            PROJECT_PATH,
+            server_url=SERVER_URL,
+            project_id=PROJECT_ID,
+            default_branch="main",
+            producer_job="stage-results",
+            intake_job="submit-review",
+            auth_headers={"JOB-TOKEN": "job-tok"},
+            json_fetcher=fake_json,
+            bytes_fetcher=lambda url, _hdr: zips[url.removeprefix(f"{SERVER_URL}/api/v4")],
+        )
+
+    out1 = tmp_path / "pub1"
+    snap1 = review_publication.prepare(
+        make_store(),
+        receipt1,
+        out1,
+        original_workflow="stage-results",
+        receiver_workflow="submit-review",
+        gitlab_server_url=SERVER_URL,
+    )
+    assert snap1 == f"{run_id}-r2"
+    staged_dir = tmp_path / "staged-r2"
+    res_dir, site_dir = review_publication.stage_gitlab_review_artifacts(out1, snap1, staged_dir)
+    assert (res_dir / "runs" / run_id / "run.json").is_file()
+    assert (site_dir / "_receipts" / "000002" / "accepted-review.json").is_file()
+    guide_text = (
+        res_dir / "runs" / run_id / "evaluators/ai-agent/output/review-instructions-v3.md"
+    ).read_text(encoding="utf-8")
+    assert "save_pipeline" in guide_text and "mcp" in guide_text
+
+    pipelines.append(intake_job_rec["pipeline"])
+    pipeline_jobs_map[9102] = [intake_job_rec]
+    zips[f"/projects/{PROJECT_ID}/jobs/6002/artifacts"] = _zip_directory(staged_dir)
+
+    receipt_repeat = tmp_path / "receipt-repeat"
+    _write_gitlab_receipt(
+        receipt_repeat,
+        gitlab_context | {"CI_JOB_ID": "6003", "CI_PIPELINE_ID": "9103"},
+        intake_job_rec | {"id": 6003, "pipeline": intake_job_rec["pipeline"] | {"id": 9103}},
+        review_payload,
+    )
+    assert (
+        review_publication.prepare(
+            make_store(),
+            receipt_repeat,
+            tmp_path / "pub-repeat",
+            original_workflow="stage-results",
+            receiver_workflow="submit-review",
+            gitlab_server_url=SERVER_URL,
+        )
+        is None
+    )
+
+    receipt_conflict = tmp_path / "receipt-conflict"
+    _write_gitlab_receipt(
+        receipt_conflict,
+        gitlab_context | {"CI_JOB_ID": "6004", "CI_PIPELINE_ID": "9104"},
+        intake_job_rec | {"id": 6004, "pipeline": intake_job_rec["pipeline"] | {"id": 9104}},
+        review_payload | {"verdict": "FAIL"},
+    )
+    with pytest.raises(ValueError, match="different review already claims"):
+        review_publication.prepare(
+            make_store(),
+            receipt_conflict,
+            tmp_path / "pub-conflict",
+            original_workflow="stage-results",
+            receiver_workflow="submit-review",
+            gitlab_server_url=SERVER_URL,
+        )
+
+    hist_out = tmp_path / "gl-hist"
+    loaded = gitlab_ci.load_gitlab_default_branch_history(
+        make_store(), hist_out, job_name="stage-results"
+    )
+    assert loaded["runs"] == [run_id]

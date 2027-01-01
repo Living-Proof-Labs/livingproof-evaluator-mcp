@@ -28,6 +28,7 @@ GITLAB_DEFAULT_INTAKE_JOB = "submit-review"
 GITLAB_DEFAULT_PRODUCER_JOB = "verify-and-report"
 GITLAB_HISTORY_SOURCE_KIND = "gitlab-ci-artifacts"
 GITLAB_ALLOWED_PIPELINE_SOURCES = frozenset({"push", "web", "api"})
+GITLAB_INTAKE_PIPELINE_SOURCES = frozenset({"api"})
 MAX_HISTORY_LIMIT = 20
 _MAX_API_PAGES = 20
 _MAX_ARTIFACT_BYTES = 256 * 1024 * 1024
@@ -301,14 +302,27 @@ def is_first_job_attempt(
     return matches == 1
 
 
+def is_branch_protected(protected_branches: Sequence[Mapping[str, Any]], branch: str) -> bool:
+    """Return True when branch has an exact protection rule without force-push."""
+    if not branch or isinstance(protected_branches, (str, bytes)):
+        return False
+    for entry in protected_branches:
+        if not isinstance(entry, Mapping):
+            continue
+        if entry.get("name") == branch and entry.get("allow_force_push") is not True:
+            return True
+    return False
+
+
 def validate_gitlab_job(
     job: Mapping[str, Any] | None,
-    pipeline_jobs: Sequence[Mapping[str, Any]] | None,
+    pipeline_jobs: Sequence[Mapping[str, Any]] | None = None,
     *,
     project_id: str | int,
     default_branch: str,
     job_name: str,
     require_manual: bool = False,
+    allowed_sources: frozenset[str] = GITLAB_ALLOWED_PIPELINE_SOURCES,
     allowed_statuses: frozenset[str] = frozenset({"success"}),
     expected_job_id: str | int | None = None,
     expected_pipeline_id: str | int | None = None,
@@ -317,9 +331,13 @@ def validate_gitlab_job(
     expected_actor: str | None = None,
     expected_actor_id: str | int | None = None,
     check_first_attempt: bool = True,
+    require_pipeline_user: bool | None = None,
+    reject_bot: bool = False,
+    require_protected: bool = False,
+    protected_branches: Sequence[Mapping[str, Any]] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
     """Validate a GitLab CI job and its pipeline against trusted-run rules."""
-    if not isinstance(job, Mapping) or pipeline_jobs is None:
+    if not isinstance(job, Mapping) or (check_first_attempt and pipeline_jobs is None):
         raise ValueError(
             "GitLab job and pipeline job history (include_retried=true) are required "
             "to verify caller identity and reject reruns."
@@ -361,11 +379,18 @@ def validate_gitlab_job(
             f"GitLab pipeline ref {pipeline.get('ref')!r} is not the default branch "
             f"{default_branch!r}."
         )
+    if require_protected and (
+        protected_branches is None or not is_branch_protected(protected_branches, default_branch)
+    ):
+        raise ValueError(
+            f"GitLab default branch {default_branch!r} must be protected "
+            "(without force-push) for trusted review intake."
+        )
     source = pipeline.get("source")
-    if source not in GITLAB_ALLOWED_PIPELINE_SOURCES:
+    if source not in allowed_sources:
         raise ValueError(
             f"GitLab pipeline source {source!r} is not eligible "
-            "(merge request, schedule, trigger, and child pipelines are rejected)."
+            f"(expected one of {sorted(allowed_sources)})."
         )
     if expected_source is not None and source != expected_source:
         raise ValueError(f"GitLab pipeline source {source!r} does not match {expected_source!r}.")
@@ -402,13 +427,22 @@ def validate_gitlab_job(
     if expected_actor is not None and actor != expected_actor:
         raise ValueError("GitLab job username does not match GITLAB_USER_LOGIN.")
 
+    if reject_bot:
+        if user.get("bot") is not False:
+            raise ValueError("GitLab bot and service accounts cannot submit human reviews.")
+        if "state" in user and user.get("state") != "active":
+            raise ValueError("GitLab reviewer account must be active.")
+
     pipeline_user = pipeline.get("user")
-    if require_manual:
+    check_pipeline_user = require_manual if require_pipeline_user is None else require_pipeline_user
+    if check_pipeline_user:
         if not isinstance(pipeline_user, Mapping):
             raise ValueError(
-                "GitLab pipeline creator metadata is required to verify manual review intake; "
-                "fetch GET /projects/:id/pipelines/:pipeline_id or GraphQL pipeline.user."
+                "GitLab pipeline creator metadata is required to verify review intake; "
+                "fetch GET /projects/:id/pipelines/:pipeline_id."
             )
+        if reject_bot and pipeline_user.get("bot") is True:
+            raise ValueError("GitLab bot and service accounts cannot submit human reviews.")
         pu_id = _positive_int(pipeline_user.get("id"))
         pu_name = pipeline_user.get("username")
         if pu_id != actor_id or pu_name != actor:
@@ -747,6 +781,22 @@ def gitlab_auth_headers(context: Mapping[str, str] | None = None) -> dict[str, s
     return {header: token}
 
 
+def gitlab_job_token_headers(context: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Return the GitLab JOB-TOKEN header strictly from CI_JOB_TOKEN."""
+    env = os.environ if context is None else context
+    token = env.get("CI_JOB_TOKEN", "")
+    if (
+        not token
+        or not token.isascii()
+        or not token.isprintable()
+        or any(char.isspace() for char in token)
+    ):
+        raise ValueError(
+            "CI_JOB_TOKEN is required to establish the running GitLab CI job and actor via GET /job."
+        )
+    return {"JOB-TOKEN": token}
+
+
 class _SafeHttpsRedirectHandler(urllib.request.HTTPRedirectHandler):
     """Allow only HTTPS redirects and strip GitLab auth headers across origins."""
 
@@ -981,6 +1031,7 @@ class GitLabStore:
         self._jobs: dict[int, dict[str, Any]] = {}
         self._pipelines: dict[int, dict[str, Any]] = {}
         self._pipeline_jobs: dict[int, list[dict[str, Any]]] = {}
+        self._protected_branches: list[dict[str, Any]] | None = None
         self._pipeline_flags: dict[int, dict[str, Any]] = {}
 
     def _headers(self) -> Mapping[str, str]:
@@ -1257,8 +1308,19 @@ class GitLabStore:
             jobs = self._get_paginated(
                 f"projects/{self._project_key()}/pipelines/{numeric}/jobs?include_retried=true"
             )
-            self._pipeline_jobs[numeric] = [entry for entry in jobs if isinstance(entry, dict)]
+            parsed = [entry for entry in jobs if isinstance(entry, dict)]
+            self._pipeline_jobs[numeric] = parsed
+            for entry in parsed:
+                jid = _positive_int(entry.get("id"))
+                if jid is not None and jid not in self._jobs:
+                    self._jobs[jid] = entry
         return self._pipeline_jobs[numeric]
+
+    def fetch_protected_branches(self) -> list[dict[str, Any]]:
+        if self._protected_branches is None:
+            branches = self._get_paginated(f"projects/{self._project_key()}/protected_branches")
+            self._protected_branches = [entry for entry in branches if isinstance(entry, dict)]
+        return list(self._protected_branches)
 
     def enrich_job(
         self,
@@ -1325,7 +1387,10 @@ class GitLabStore:
         try:
             project_id = self.project_id()
             branch = self.default_branch()
-            job = self.fetch_job(job_id)
+            numeric = _positive_id_str(job_id)
+            if numeric is None:
+                return False
+            job = self._jobs[numeric] if numeric in self._jobs else self.fetch_job(numeric)
             pipeline = job.get("pipeline")
             if not isinstance(pipeline, Mapping):
                 return False
@@ -1334,29 +1399,55 @@ class GitLabStore:
                 return False
             if "status" in pipeline and pipeline.get("status") != "success":
                 return False
-            pipeline_jobs = self.fetch_pipeline_jobs(pipeline_id)
-            require_manual = job_name == self.intake_job
-            job, pipeline_jobs = self.enrich_job(
-                job, pipeline_jobs, require_manual=require_manual, check_first_attempt=True
-            )
-            cached_pipeline = self._pipelines.get(pipeline_id)
-            if (
-                "status" not in pipeline
-                and isinstance(cached_pipeline, Mapping)
-                and "status" in cached_pipeline
-                and cached_pipeline.get("status") != "success"
-            ):
-                return False
-            validate_gitlab_job(
-                job,
-                pipeline_jobs,
-                project_id=project_id,
-                default_branch=branch,
-                job_name=job_name,
-                require_manual=require_manual,
-                allowed_statuses=frozenset({"success"}),
-                expected_job_id=job_id,
-            )
+            is_intake = job_name == self.intake_job
+            if is_intake:
+                pipeline_detail = (
+                    None
+                    if isinstance(pipeline.get("user"), Mapping)
+                    else self.fetch_pipeline(pipeline_id)
+                )
+                if pipeline_detail is not None:
+                    job, _ = enrich_job_with_metadata(job, [], pipeline_detail=pipeline_detail)
+                cached_pipeline = self._pipelines.get(pipeline_id)
+                if (
+                    "status" not in pipeline
+                    and isinstance(cached_pipeline, Mapping)
+                    and "status" in cached_pipeline
+                    and cached_pipeline.get("status") != "success"
+                ):
+                    return False
+                protected_branches = self.fetch_protected_branches()
+                validate_gitlab_job(
+                    job,
+                    None,
+                    project_id=project_id,
+                    default_branch=branch,
+                    job_name=job_name,
+                    require_manual=False,
+                    allowed_sources=GITLAB_INTAKE_PIPELINE_SOURCES,
+                    allowed_statuses=frozenset({"success"}),
+                    expected_job_id=job_id,
+                    check_first_attempt=False,
+                    require_pipeline_user=True,
+                    reject_bot=True,
+                    require_protected=True,
+                    protected_branches=protected_branches,
+                )
+            else:
+                validate_gitlab_job(
+                    job,
+                    None,
+                    project_id=project_id,
+                    default_branch=branch,
+                    job_name=job_name,
+                    require_manual=False,
+                    allowed_sources=GITLAB_ALLOWED_PIPELINE_SOURCES,
+                    allowed_statuses=frozenset({"success"}),
+                    expected_job_id=job_id,
+                    check_first_attempt=False,
+                    require_pipeline_user=False,
+                    reject_bot=False,
+                )
         except (ValueError, KeyError, TypeError):
             return False
         return True
@@ -1506,6 +1597,10 @@ def load_gitlab_default_branch_history(
                     candidates: list[tuple[str | None, Path]] = []
                     if (extracted / "runs").is_dir():
                         candidates.append((None, extracted))
+                    for subdir in ("staged-results", "results"):
+                        nested = extracted / subdir
+                        if nested.is_dir() and (nested / "runs").is_dir():
+                            candidates.append((None, nested))
                     for child in sorted(extracted.iterdir()):
                         if not child.is_dir():
                             continue
