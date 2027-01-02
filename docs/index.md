@@ -58,8 +58,8 @@ Follow the full walkthrough in [Review a run](review-a-run.md).
 - [Versioned mock system-test reports](https://docs.livingprooflabs.com/livingproof-evaluator-mcp/reports/):
   per-release mock system-test reports retained across publishes (default 10
   unprotected versions and 950 MB site size guard), separate from the real G1
-  hallway history above. Open a release report and select **AI Agent** to see
-  the panel and copy the review prompt. Pull request previews and hallway
+  hallway history above. Open a mock release report and select **AI Agent** to
+  see the panel and copy the review prompt. Pull request previews and hallway
   history refreshes preserve published version directories. First versioned
   mock report:
   [v2.16.0](https://docs.livingprooflabs.com/livingproof-evaluator-mcp/reports/2.16.0/index.html)

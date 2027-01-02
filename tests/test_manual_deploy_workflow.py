@@ -104,10 +104,12 @@ def test_versioned_reports_publish_and_preserve_previous() -> None:
 
     build_manual_text = _job_block(release_text, "build-manual")
     assert "needs: [release, publish]" in build_manual_text
+    assert "human-review-preview" not in build_manual_text
     assert "MCP_PREVIEW_REPORT" not in build_manual_text
     assert "Download the installed mock report from this release run" not in build_manual_text
 
     manual_text = (WORKFLOWS / "manual.yml").read_text()
+    assert "actions: read" not in manual_text
     assert "MCP_PREVIEW_REPORT" not in manual_text
     assert "mcp-installed-view-preview" not in manual_text
 
