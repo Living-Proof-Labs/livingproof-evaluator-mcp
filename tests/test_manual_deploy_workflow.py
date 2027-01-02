@@ -102,6 +102,15 @@ def test_versioned_reports_publish_and_preserve_previous() -> None:
     assert publish_idx < assemble_idx < hallway_idx
     assert preserve_idx < assemble_idx < hallway_idx
 
+    build_manual_text = _job_block(release_text, "build-manual")
+    assert "needs: [release, publish]" in build_manual_text
+    assert "MCP_PREVIEW_REPORT" not in build_manual_text
+    assert "Download the installed mock report from this release run" not in build_manual_text
+
+    manual_text = (WORKFLOWS / "manual.yml").read_text()
+    assert "MCP_PREVIEW_REPORT" not in manual_text
+    assert "mcp-installed-view-preview" not in manual_text
+
     previews_text = (WORKFLOWS / "manual-previews.yml").read_text()
     preview_build = _step_block(previews_text, "Build released manual from verified tag")
     assert "MANUAL_VERSION: ${{ steps.release.outputs.version }}" in preview_build

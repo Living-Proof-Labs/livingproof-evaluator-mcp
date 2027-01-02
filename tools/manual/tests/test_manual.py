@@ -131,6 +131,10 @@ def test_customer_screenshots_are_published_and_linked() -> None:
     assert 'href="docs/review-dry-run.html"' in landing
     assert 'href="docs/contribute.html"' in landing
     assert "reports/g1-hallway/" in landing
+    obsolete = "https://docs.livingprooflabs.com/livingproof-evaluator-mcp/system-test/index.html"
+    assert obsolete not in (ROOT / "docs/index.md").read_text()
+    assert obsolete not in landing
+    assert 'href="https://docs.livingprooflabs.com/livingproof-evaluator-mcp/reports/"' in landing
     for page in HTML.rglob("*.html"):
         for figure in re.findall(r"<figure\b.*?</figure>", page.read_text(), re.DOTALL):
             assert "style=" not in figure, page
