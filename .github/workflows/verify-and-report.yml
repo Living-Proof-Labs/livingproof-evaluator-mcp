@@ -80,7 +80,7 @@ jobs:
 
       - name: Save the original Results
         id: results
-        uses: Living-Proof-Labs/livingproof-results-github-actions@75635ed9ef476a93a40e91990651e16bb8393cf5 # v4.10.1
+        uses: Living-Proof-Labs/livingproof-results-github-actions@36a0fc939679a76549e1f16ee10ffeb997e56cb9 # v4.10.4
         with:
           source: ${{ runner.temp }}/livingproof-results
           run-id: ${{ steps.verify.outputs.run_id }}
@@ -178,7 +178,7 @@ jobs:
       - name: Save the report copy of the initial mock run
         id: offer-saved
         if: steps.offer.outputs.artifact-id == ''
-        uses: Living-Proof-Labs/livingproof-results-github-actions@75635ed9ef476a93a40e91990651e16bb8393cf5 # v4.10.1
+        uses: Living-Proof-Labs/livingproof-results-github-actions@36a0fc939679a76549e1f16ee10ffeb997e56cb9 # v4.10.4
         with:
           # The offer copy stores the instructional ai-agent entry (participation,
           # no verdict), which only livingproof-results >= 4.8.0 accepts. This
@@ -244,7 +244,7 @@ jobs:
             --output "$RUNNER_TEMP/proof"
       - name: Save A's original under the isolated History proof prefix
         id: original-history
-        uses: Living-Proof-Labs/livingproof-results-github-actions@75635ed9ef476a93a40e91990651e16bb8393cf5 # v4.10.1
+        uses: Living-Proof-Labs/livingproof-results-github-actions@36a0fc939679a76549e1f16ee10ffeb997e56cb9 # v4.10.4
         with:
           source: ${{ runner.temp }}/proof-original
           run-id: ${{ env.RUN_ID }}
@@ -269,7 +269,7 @@ jobs:
               print(f"run-id={writer.id}", file=out)
           PY
       - name: Save B's original under the isolated History proof prefix
-        uses: Living-Proof-Labs/livingproof-results-github-actions@75635ed9ef476a93a40e91990651e16bb8393cf5 # v4.10.1
+        uses: Living-Proof-Labs/livingproof-results-github-actions@36a0fc939679a76549e1f16ee10ffeb997e56cb9 # v4.10.4
         with:
           source: ${{ runner.temp }}/history-other-store
           run-id: ${{ steps.other-history.outputs.run-id }}
